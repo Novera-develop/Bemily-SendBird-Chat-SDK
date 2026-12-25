@@ -1092,6 +1092,8 @@ class _Nf2SessionApi implements ApiClient {
   @override
   void cleanUp() {}
   @override
+  void clearRequestDedup() {}
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

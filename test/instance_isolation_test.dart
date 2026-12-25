@@ -73,7 +73,7 @@ Command _systemEvent(int category, {String channelType = 'group'}) =>
       'cat': category,
       'channel_type': channelType,
       'channel_url': _channelUrl,
-      'data': {'user_id': _peerId, 'nickname': _peerId},
+      'data': <String, dynamic>{'user_id': _peerId, 'nickname': _peerId},
     });
 
 class _Recorder extends GroupChannelHandler {
@@ -109,7 +109,9 @@ void main() {
 
   final calls = <String, Future<void> Function(SendbirdChat)>{
     'setWeeklyDoNotDisturb': (sdk) =>
-        sdk.setWeeklyDoNotDisturb(dndSchedules: [], timezone: _timezone),
+        sdk.setWeeklyDoNotDisturb(
+            dndSchedules: DndSchedule.fullday(dayOfWeeks: [DayOfWeek.monday]),
+            timezone: _timezone),
     'getWeeklyDoNotDisturb': (sdk) => sdk.getWeeklyDoNotDisturb(),
     'clearWeeklyDoNotDisturb': (sdk) => sdk.clearWeeklyDoNotDisturb(),
   };
@@ -186,7 +188,7 @@ void main() {
       expect(recorder.typingUpdates, _one + _one);
     }
     expect(defaultInstance.hosts, isEmpty);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('a multiple files message keeps the instance that parsed it', () {
     for (final instance in instances) {

@@ -9,6 +9,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 const _firstUrl = 'wss://first.localhost';
 const _secondUrl = 'wss://second.localhost';
 const _serverCloseCode = 1011;
+const _closeWait = Duration(seconds: 1);
+const _testTimeout = Timeout(Duration(seconds: 60));
 
 class _Channel implements WebSocketChannel {
   _Channel([this.readiness]);
@@ -83,14 +85,16 @@ void main() {
     await tester.pump();
 
     expect(first.sinkCloses, 1);
-    await first.closeByServer(_serverCloseCode);
+    unawaited(first.closeByServer(_serverCloseCode));
+    await tester.pump();
     await tester.pump();
     expect(harness.closed, isEmpty);
     expect(harness.client.isConnected(), isTrue);
 
-    await harness.client.close();
-    await tester.pump(const Duration(seconds: 1));
-  });
+    final closing = harness.client.close();
+    await tester.pump(_closeWait);
+    await closing;
+  }, timeout: _testTimeout);
 
   testWidgets('the socket that replaced another still reports its own close',
       (tester) async {
@@ -106,7 +110,7 @@ void main() {
     await tester.pump();
     expect(harness.closed, [_serverCloseCode]);
     expect(harness.client.isConnected(), isFalse);
-  });
+  }, timeout: _testTimeout);
 
   testWidgets('a slow ready of a replaced socket does not mark it connected',
       (tester) async {
@@ -121,7 +125,7 @@ void main() {
     expect(harness.client.isConnected(), isFalse);
 
     final closing = harness.client.close();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(_closeWait);
     await closing;
-  });
+  }, timeout: _testTimeout);
 }

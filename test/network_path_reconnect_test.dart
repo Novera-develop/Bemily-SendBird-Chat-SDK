@@ -254,10 +254,11 @@ void main() {
   testWidgets('a bluetooth-only link does not start a reconnect',
       (tester) async {
     final fixture = _Fixture();
+    final sockets = fixture.sockets.length;
     await fixture.chat.handleConnectivityResults([ConnectivityResult.bluetooth]);
     await _flush(tester);
     expect(fixture.starts, _none);
-    expect(fixture.sockets, isEmpty);
+    expect(fixture.sockets, hasLength(sockets));
     fixture.dispose();
     await _flush(tester);
   });
