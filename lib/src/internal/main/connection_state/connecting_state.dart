@@ -21,7 +21,8 @@ class ConnectingState extends BaseConnectionState {
     String? wsHost,
   }) async {
     sbLog.i(StackTrace.current, 'userId: $userId');
-    if (chat.chatContext.currentUserId == userId &&
+    if (chat.connectionManager.matchesSessionCredentials(userId,
+            accessToken: accessToken, apiHost: apiHost, wsHost: wsHost) &&
         chat.chatContext.loginCompleter != null &&
         !chat.chatContext.loginCompleter!.isCompleted) {
       return chat.chatContext.loginCompleter!.future;

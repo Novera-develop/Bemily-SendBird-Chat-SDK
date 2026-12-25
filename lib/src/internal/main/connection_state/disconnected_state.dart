@@ -39,6 +39,7 @@ class DisconnectedState extends BaseConnectionState {
       apiHost: apiHost,
       wsHost: wsHost,
     );
+    result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
 
     await chat.eventDispatcher.onConnecting();
     return result;
@@ -54,7 +55,7 @@ class DisconnectedState extends BaseConnectionState {
   Future<bool> reconnect({bool reset = false, bool byUser = false}) async {
     sbLog.i(StackTrace.current);
     return await chat.connectionManager
-        .doReconnect(reset: reset, byUser: byUser);
+        .doReconnect(reset: reset, foregroundOnly: !byUser);
   }
 
   @override
@@ -68,17 +69,8 @@ class DisconnectedState extends BaseConnectionState {
   Future<void> enterForeground() async {
     sbLog.i(StackTrace.current);
 
-    // A delayed (soft-rate-limit) reconnect that was in flight when the app
-    // backgrounded is torn down to THIS state (ReconnectingState.enterBackground
-    // -> DisconnectedState), so its resume lands here — not in
-    // ReconnectingState.enterForeground. Consume the latch so the resume re-issues
-    // the delayed path and keeps is_soft_rate_limited faithful; doReconnect can't
-    // re-infer it because the session still exists. (CLNP-8835)
-    final resumeAsDelayed =
-        chat.connectionManager.consumeResumeReconnectAsDelayed();
-
     if (timeForDelayedConnectingState != null) {
-      final currentTime = DateTime.now().millisecondsSinceEpoch;
+      final currentTime = chat.connectionManager.now.millisecondsSinceEpoch;
       final elapsedMs = currentTime - timeForDelayedConnectingState!;
       if (elapsedMs >= 0 &&
           elapsedMs < retryAfterForDelayedConnectingState! * 1000) {
@@ -99,7 +91,6 @@ class DisconnectedState extends BaseConnectionState {
       return;
     }
 
-    await chat.connectionManager
-        .doReconnect(reset: true, isDelayedConnecting: resumeAsDelayed);
+    await chat.connectionManager.doReconnect(reset: true);
   }
 }

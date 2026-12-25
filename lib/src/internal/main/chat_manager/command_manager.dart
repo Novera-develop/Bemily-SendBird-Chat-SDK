@@ -47,8 +47,14 @@ import 'package:sendbird_chat_sdk/src/public/main/model/thread/thread_info_updat
 import 'package:uuid/uuid.dart';
 
 class CommandManager {
+  Object _loginPayloadIdentity = Object();
   final Map<String, Completer<Command?>> _completerMap = {};
   final Map<String, Timer> _ackTimerMap = {};
+  // Separate timer to quickly detect silently dead WS connections.
+  // Forces WS close if no ACK comes back within _deadWsDetectionSeconds,
+  // which is shorter than webSocketTimeout to reduce reconnect delay.
+  final Map<String, Timer> _deadWsTimerMap = {};
+  static const int _deadWsDetectionSeconds = 5;
   final Map<String, int> _readMap = {};
   final Map<String, Completer<int?>> messageOffsetTsCompleterMap = {};
   final Map<String, int> _dedupIdMap = {};
@@ -93,19 +99,32 @@ class CommandManager {
   }
 
   void cleanUp() {
-    for (final key in _ackTimerMap.keys) {
-      _ackTimerMap[key]?.cancel();
-    }
-    _ackTimerMap.clear();
+    cancelAckTimers();
     _readMap.clear();
     messageOffsetTsCompleterMap.clear();
     _dedupIdMap.clear();
   }
 
+  /// Cancel all pending ack timers without clearing other state.
+  /// Use this when WebSocket is closed to prevent AckTimeoutException.
+  void cancelAckTimers() {
+    for (final key in _ackTimerMap.keys) {
+      _ackTimerMap[key]?.cancel();
+    }
+    _ackTimerMap.clear();
+    for (final key in _deadWsTimerMap.keys) {
+      _deadWsTimerMap[key]?.cancel();
+    }
+    _deadWsTimerMap.clear();
+  }
+
   void clearCompleterMap({SendbirdException? e}) {
+    final exception =
+        e ?? WebSocketFailedException(message: 'WebSocket connection closed');
+    exception.sendStage = SendStage.afterWrite;
     _completerMap.forEach((key, value) {
-      if (e != null) {
-        value.completeError(e);
+      if (!value.isCompleted) {
+        value.completeError(exception);
       }
     });
     _completerMap.clear();
@@ -215,13 +234,15 @@ class CommandManager {
       final completer = _completerMap.remove(cmd.requestId);
 
       if (cmd.isError || cmd.hasError) {
-        if (cmd.errorCode == SendbirdError.accessTokenNotValid) {
+        if (!cmd.isLogin && cmd.errorCode == SendbirdError.accessTokenNotValid) {
           _chat.eventManager.notifyAccessTokenRequired();
         }
         completer?.completeError(SendbirdException(
           code: cmd.errorCode,
           message: cmd.errorMessage,
+          sendStage: SendStage.afterWrite,
         ));
+        if (cmd.isLogin) await _processError(cmd);
         return;
       } else {
         completer?.complete(cmd);
@@ -324,7 +345,19 @@ class CommandManager {
     required bool fromWebSocket,
     required Map<String, dynamic> loginPayload,
   }) async {
+    final connection = _chat.connectionManager;
+    final socket = fromWebSocket ? connection.callbackSocket : null;
+    if (fromWebSocket && !connection.isCallbackCurrent(socket)) return;
     final event = LoginEvent.fromJson(loginPayload);
+    final payloadIdentity = _loginPayloadIdentity = Object();
+    final login = _chat.chatContext.loginCompleter;
+    final completingTransport = login != null || connection.reconnectNotificationPending;
+    connection.replaceSessionOwner();
+    final owner = connection.authenticatedSessionIdentity;
+    bool ownsSession() => identical(owner, connection.authenticatedSessionIdentity);
+    bool isCurrent() => identical(payloadIdentity, _loginPayloadIdentity) &&
+        (ownsSession() || (fromWebSocket && completingTransport)) &&
+        (!fromWebSocket || connection.isLoginTransportCurrent(socket));
     event.user.set(_chat);
 
     final services = loginPayload['services'] as List<dynamic>?;
@@ -340,12 +373,12 @@ class CommandManager {
     }
 
     await _chat.deviceTokenManager.checkLoginEvent(event);
+    if (!isCurrent()) return;
 
     _chat.chatContext
       ..currentUser = event.user
       ..currentUserId = event.user.userId
       ..nickname = event.user.nickname
-      ..sessionKey = event.sessionKey
       ..eKey = event.eKey
       ..appInfo = event.appInfo
       ..uploadSizeLimit = event.appInfo.uploadSizeLimit * 1024 * 1024
@@ -354,7 +387,10 @@ class CommandManager {
       ..lastConnectedAt = event.loginTimestamp
       ..reconnectConfig = event.reconnectConfiguration;
 
-    _chat.sessionManager.setSessionKey(event.sessionKey);
+    if (ownsSession()) {
+      _chat.chatContext.sessionKey = event.sessionKey;
+      _chat.sessionManager.setSessionKey(event.sessionKey);
+    }
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
@@ -363,7 +399,8 @@ class CommandManager {
     //- [DBManager]
 
     if (fromWebSocket) {
-      final wasReconnecting = _chat.connectionManager.isReconnecting();
+      final wasReconnecting = _chat.connectionManager.isReconnecting() ||
+          connection.reconnectNotificationPending;
       if (wasReconnecting) {
         _chat.statManager.endWsConnectStat(
           hostUrl: _chat.chatContext.reconnectTask?.url ?? '',
@@ -381,21 +418,38 @@ class CommandManager {
       _chat.chatContext.setPingInterval(event.pingInterval);
       _chat.chatContext.setWatchdogInterval(event.watchdogInterval);
 
+      if (!isCurrent()) return;
+      connection.authenticatedSocket();
+      if (!connection.connectionSnapshot.authenticated) return;
+      _chat.connectionManager.changeState(ConnectedState(chat: _chat));
+      connection.authenticatedTransport();
+
       if (wasReconnecting) {
+        connection.notifyReconnectSucceeded();
+        if (!isCurrent()) return;
+        // Complete loginCompleter immediately after ConnectedState so that
+        // reconnectForNetworkChange() (and any other waiter) can unblock
+        // without waiting for _refresh() inside onReconnected().
+        // _refresh() and startAutoResend() still run below in the background.
+        if (identical(login, _chat.chatContext.loginCompleter)) {
+          if (login != null && !login.isCompleted) login.complete(event.user);
+          _chat.chatContext.loginCompleter = null;
+        }
         await _chat.eventDispatcher.onReconnected(event);
+        if (!isCurrent()) return;
       } else {
         await _chat.eventDispatcher.onLogin(event);
+        if (!isCurrent()) return;
+        if (identical(login, _chat.chatContext.loginCompleter)) {
+          if (login != null && !login.isCompleted) login.complete(event.user);
+          _chat.chatContext.loginCompleter = null;
+        }
       }
 
-      _chat.chatContext.loginCompleter?.complete(event.user);
-      _chat.chatContext.loginCompleter = null;
-
-      _chat.connectionManager.changeState(ConnectedState(chat: _chat));
       await _enterEnteredOpenChannels();
+      if (!isCurrent()) return;
 
-      if (wasReconnecting) {
-        _chat.eventManager.notifyReconnectSucceeded();
-      } else {
+      if (!wasReconnecting) {
         _chat.eventManager.notifyConnected(event.user.userId);
       }
     } else {
@@ -412,6 +466,12 @@ class CommandManager {
         cmd.payload['retry_after'] is int &&
         cmd.payload['retry_after'] >= 0) {
       retryAfter = cmd.payload['retry_after'] as int;
+      final connection = _chat.connectionManager;
+      final socket = connection.socketIdentity;
+      final key = connection.connectionSnapshot.key;
+      final attemptId = connection.getConnectionAttempt().attemptId;
+      final delay = Duration(seconds: retryAfter);
+      final retryAt = connection.recordRetryAfter(delay);
 
       if (cmd.payload['reason_code'] != null &&
           cmd.payload['reason_code'] is int) {
@@ -458,9 +518,17 @@ class CommandManager {
         await _chat.connectionManager.disconnect(logout: false);
       }
 
+      if (!connection.isCallbackCurrent(socket) ||
+          !identical(socket, connection.socketIdentity) ||
+          !identical(key, connection.connectionSnapshot.key) ||
+          attemptId != connection.getConnectionAttempt().attemptId) return;
+      final recovering = connection.isRecoveringTransport;
+      connection.respectRetryAfter(delay, retryAt: retryAt);
+      if (recovering) return;
+      final remaining = retryAt.difference(connection.now);
       _chat.connectionManager.changeState(DelayedConnectingState(
         chat: _chat,
-        retryAfter: retryAfter,
+        retryAfter: (remaining.inMicroseconds / Duration.microsecondsPerSecond).ceil(),
         reasonCode: reasonCode,
         message: message,
       ));
@@ -502,12 +570,14 @@ class CommandManager {
     _chat.sessionManager.setSessionKey(null);
 
     if (cmd.payload['reason'] == SendbirdError.accessTokenRevoked) {
-      await _chat.connectionManager.disconnect(logout: true);
+      final ownsTransition = _chat.connectionManager.requireAuthentication();
+      if (!ownsTransition()) return;
       _chat.eventManager.notifySessionClosed();
     } else if (cmd.payload['expires_in'] != null
         ? cmd.payload['expires_in'] < 0
         : false) {
-      await _chat.connectionManager.disconnect(logout: true);
+      final ownsTransition = _chat.connectionManager.requireAuthentication();
+      if (!ownsTransition()) return;
       _chat.eventManager.notifySessionClosed();
     } else {
       _chat.statManager.appendWsDisconnectStat(
@@ -520,7 +590,13 @@ class CommandManager {
         spanGuarded: false,
       );
 
-      await _chat.sessionManager.updateSessionKey();
+      final connection = _chat.connectionManager;
+      final owner = connection.authenticatedSessionIdentity;
+      try {
+        await _chat.sessionManager.updateSessionKey();
+      } on ConnectionCanceledException {
+        if (identical(owner, connection.authenticatedSessionIdentity)) rethrow;
+      }
     }
   }
 
@@ -901,8 +977,14 @@ class CommandManager {
     sbLog.d(StackTrace.current);
 
     final event = SessionEvent.fromJson(cmd.payload);
-
+    final connection = _chat.connectionManager;
+    final socket = connection.callbackSocket;
+    if (!connection.isCallbackCurrent(socket)) return;
+    connection.replaceSessionOwner();
+    final owner = connection.authenticatedSessionIdentity;
     await _chat.sessionManager.setSessionKey(event.sessionKey);
+    if (!connection.isCallbackCurrent(socket) ||
+        !identical(owner, connection.authenticatedSessionIdentity)) return;
     _chat.eventManager.notifySessionRefreshed();
   }
 
@@ -911,30 +993,52 @@ class CommandManager {
         'cmd: ${cmd.cmd}, errorMessage: ${cmd.errorMessage ?? ''}');
 
     if (cmd.errorCode == SendbirdError.sessionKeyExpired) {
-      await _chat.sessionManager.updateSessionKey();
-    } else if (cmd.errorCode == SendbirdError.accessTokenRevoked) {
-      if (_chat.chatContext.loginCompleter != null &&
-          !_chat.chatContext.loginCompleter!.isCompleted) {
-        _chat.chatContext.loginCompleter
-            ?.completeError(AccessTokenRevokedException());
+      final connection = _chat.connectionManager;
+      final owner = connection.authenticatedSessionIdentity;
+      try {
+        await _chat.sessionManager.updateSessionKey(restartTransport: true);
+      } on ConnectionCanceledException {
+        if (identical(owner, connection.authenticatedSessionIdentity)) rethrow;
       }
-
-      await _chat.connectionManager.disconnect(logout: true);
-      _chat.eventManager.notifySessionClosed();
-    } else if (cmd.errorCode == SendbirdError.accessTokenNotValid) {
-      if (_chat.chatContext.loginCompleter != null &&
-          !_chat.chatContext.loginCompleter!.isCompleted) {
-        _chat.chatContext.loginCompleter
-            ?.completeError(InvalidAccessTokenException());
-      }
-
-      await _chat.connectionManager.disconnect(logout: true);
-      _chat.eventManager.notifySessionError(InvalidAccessTokenException());
-    } else {
-      await _chat.connectionManager.disconnect(logout: true);
-      throw WebSocketFailedException(
-          code: cmd.errorCode, message: cmd.errorMessage);
+      return;
     }
+    if (cmd.errorCode == SendbirdError.nonAuthorized ||
+        cmd.errorCode == SendbirdError.tokenExpired ||
+        cmd.errorCode == SendbirdError.authUnknownError) {
+      _chat.connectionManager.retryAfterTransientError(SendbirdException(
+          code: cmd.errorCode, message: cmd.errorMessage,
+          sendStage: SendStage.afterWrite));
+      return;
+    }
+    final authenticationError = cmd.errorCode == SendbirdError.accessTokenRevoked ||
+        cmd.errorCode == SendbirdError.accessTokenNotValid ||
+        cmd.errorCode == SendbirdError.userDeactivated ||
+        cmd.errorCode == SendbirdError.userNotExist;
+    if (authenticationError) {
+      final exception = SendbirdException(code: cmd.errorCode,
+          message: cmd.errorMessage, sendStage: SendStage.afterWrite);
+      final login = _chat.chatContext.loginCompleter;
+      _chat.chatContext.loginCompleter = null;
+      if (login != null && !login.isCompleted) login.completeError(exception);
+      final ownsTransition = _chat.connectionManager.requireAuthentication();
+      if (!ownsTransition()) return;
+      if (cmd.errorCode == SendbirdError.accessTokenNotValid) {
+        _chat.eventManager.notifyAccessTokenRequired();
+      } else if (cmd.errorCode == SendbirdError.accessTokenRevoked) {
+        _chat.eventManager.notifySessionClosed();
+      } else {
+        _chat.eventManager.notifySessionError(exception);
+      }
+      return;
+    }
+    if (_chat.connectionManager.isRecoveringTransport) {
+      _chat.connectionManager.failTransportAttempt(SendbirdException(
+          code: cmd.errorCode, message: cmd.errorMessage));
+      return;
+    }
+    await _chat.connectionManager.disconnect(logout: true);
+    throw WebSocketFailedException(
+        code: cmd.errorCode, message: cmd.errorMessage);
   }
 
   Future<void> _processSystemEvent(Command cmd) async {

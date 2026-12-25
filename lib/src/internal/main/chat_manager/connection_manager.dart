@@ -8,8 +8,11 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/collection_manager/collection_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/collection_manager/message_retention_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/command_manager.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/network_reconnect_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/base_connection_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/connected_state.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/connection_state/delayed_connecting_state.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/connecting_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/disconnected_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/reconnecting_state.dart';
@@ -19,99 +22,230 @@ import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_clien
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
+import 'package:sendbird_chat_sdk/src/public/main/handler/network_path_hooks.dart';
 import 'package:universal_io/io.dart';
 import 'package:uuid/uuid.dart';
 
+part 'connection_manager_network.dart';
+
 class ConnectionManager {
   Timer? reconnectTimer;
+  static final _publicConnectZone = Object();
+  Object _publicConnectIdentity = Object();
+  bool get _isPublicConnectCurrent => Zone.current[_publicConnectZone] == null ||
+      identical(Zone.current[_publicConnectZone], _publicConnectIdentity);
+  static final _connectionAttemptZone = Object();
+  ConnectionAttempt? _connectionAttempt;
+  Timer? _attemptDeadlineTimer;
+  Timer? _recoveryRetryAfterTimer;
+  Future<void> Function()? _scheduledReconnect;
+  DateTime? _retryAt;
+  DateTime? _serverRetryAt;
+  Object? _serverRetryOwner;
+  Object _authenticatedSessionIdentity = Object();
+  Object get authenticatedSessionIdentity => _authenticatedSessionIdentity;
+  bool _authRequired = false;
+  bool _retryWithoutSessionKey = false;
+  bool _preserveRecoverySession = false;
+  bool _retryBudgetExhausted = false;
+  Completer<TransportRecoveryResult>? _recovery;
+  Completer<User>? _refreshedLogin;
 
   final Chat chat;
   late WebSocketClient webSocketClient;
   late BaseConnectionState _currentState;
   Timer? _reconnectIfNeededTimer;
+  static final _socketZone = Object();
+  static final _sdkAttemptZone = Object();
+  static final _sdkReservationZone = Object();
+  static final _budgetRenewalDeniedZone = Object();
+  static final _budgetRenewalGrantedZone = Object();
+  SocketAttempt? _sdkAttempt;
+  SocketAttempt? _sdkReservation;
+  Object? _socketIdentity;
+  Object? _clearingSocket;
+  bool _reconnectNotificationPending = false;
+  bool get reconnectNotificationPending => _reconnectNotificationPending;
+  bool get hasAuthenticatedTransport => webSocketClient.isConnected() &&
+      connectionSnapshot.authenticated && !_authRequired;
 
-  // Monotonic id claimed when a connect/reconnect attempt is accepted:
-  // synchronously in doReconnect (and passed into its Timer's doConnect), or by a
-  // direct doConnect; and bumped by doDisconnect so any teardown invalidates an
-  // in-progress attempt. A delayed doConnect that paused in its setup await
-  // compares it after the await: if a newer attempt has since been accepted (or a
-  // teardown ran), it aborts without opening a socket or touching the shared
-  // loginCompleter — the newer attempt owns it now (an explicit reconnect via
-  // _reconnect reuses the SAME completer rather than replacing it), and completing
-  // it would crash that attempt's LOGI handler. (CLNP-8835)
-  int _connectGeneration = 0;
-
-  // Test seams for the auto-reconnect background-defer race (CLNP-8835): when
-  // set, _reconnect signals reconnectSocketGateReachedForTest and awaits
-  // reconnectSocketGateForTest just before its background re-check, letting a
-  // test flip isBackground in between.
-  Completer<void>? reconnectSocketGateForTest;
-  Completer<void>? reconnectSocketGateReachedForTest;
-  // Test seam for the resume-during-teardown race: when set, doDisconnect signals
-  // disconnectResumeGateReachedForTest and awaits disconnectResumeGateForTest just
-  // before its fromEnterBackground foreground re-check, letting a test flip
-  // isBackground to simulate a resume that lands mid-teardown. (CLNP-8835)
-  Completer<void>? disconnectResumeGateForTest;
-  Completer<void>? disconnectResumeGateReachedForTest;
-  // Test seam for the delayed-connect setup race: when set, doConnect signals
-  // delayedConnectGateReachedForTest and awaits delayedConnectGateForTest just
-  // before its pre-socket background re-check, letting a test swap the shared
-  // loginCompleter (simulate a superseding connect) and flip isBackground in the
-  // window that _getWebSocketParams() would occupy. (CLNP-8835)
-  Completer<void>? delayedConnectGateForTest;
-  Completer<void>? delayedConnectGateReachedForTest;
-
-  // Delayed-ness of the CURRENT reconnect attempt, so the foreground resume path
-  // can re-issue a deferred soft-rate-limit retry as delayed (access-token)
-  // rather than a plain session-key reconnect that drops its is_soft_rate_limited
-  // stat — doReconnect only re-infers isDelayedConnecting when there is no
-  // session, so an existing connection couldn't recover it otherwise.
-  // doReconnect (re)sets this on every attempt, so a superseding reconnect —
-  // explicit byUser or a fresh auto attempt — can't inherit a stale value; a
-  // teardown clears it. Consumed by ReconnectingState.enterForeground. (CLNP-8835)
-  bool _resumeReconnectAsDelayed = false;
-
-  bool consumeResumeReconnectAsDelayed() {
-    final value = _resumeReconnectAsDelayed;
-    _resumeReconnectAsDelayed = false;
-    return value;
+  void notifyReconnectStarted() {
+    if (_reconnectNotificationPending) return;
+    _reconnectNotificationPending = true;
+    chat.eventManager.notifyReconnectStarted();
   }
 
-  // Test-only: records whether the last auto-reconnect that actually opened a
-  // socket took the delayed (soft-rate-limit) path. (CLNP-8835)
-  @visibleForTesting
-  bool? lastAutoConnectDelayedForTest;
-
-  // Test-only: the current in-flight-attempt generation, so a test can supply a
-  // stale value to doConnect and assert it aborts before mutating login state.
-  // (CLNP-8835)
-  @visibleForTesting
-  int get connectGenerationForTest => _connectGeneration;
-
-  // Test-only: bump the generation to model a concurrent supersede — exactly what
-  // doDisconnect/doReconnect/doConnect do synchronously. (CLNP-8835)
-  @visibleForTesting
-  void bumpConnectGenerationForTest() {
-    _connectGeneration++;
+  void notifyReconnectSucceeded() {
+    if (!_reconnectNotificationPending) return;
+    _reconnectNotificationPending = false;
+    chat.eventManager.notifyReconnectSucceeded();
   }
 
-  ConnectionManager({required this.chat}) {
-    webSocketClient = WebSocketClient(
-      chat: chat,
-      chatContext: chat.chatContext,
-      onWebSocketConnected: _onWebSocketConnected,
-      onWebSocketClosed: _onWebSocketClosed,
-      onWebSocketData: _onWebSocketData,
-      onWebSocketError: _onWebSocketError,
-    );
+  void notifyReconnectFailed() {
+    if (!_reconnectNotificationPending) return;
+    _reconnectNotificationPending = false;
+    chat.eventManager.notifyReconnectFailed();
+  }
+
+  Future<void> reconnectAfterDelay(DelayedConnectingState state) async {
+    if (!identical(_currentState, state) || _authRequired || chat.isBackground ||
+        connectionSnapshot.authenticated) return;
+    final socket = _socketIdentity;
+    final session = _authenticatedSessionIdentity;
+    final publicConnect = _publicConnectIdentity;
+    final attempt = _sdkAttempt;
+    await doDisconnect(clear: false);
+    if (!identical(socket, _socketIdentity) ||
+        !identical(session, _authenticatedSessionIdentity) ||
+        !identical(publicConnect, _publicConnectIdentity) ||
+        !identical(attempt, _sdkAttempt) || !isDisconnected() ||
+        _authRequired || chat.isBackground || connectionSnapshot.authenticated) return;
+    await doReconnect(reset: true, isDelayedConnecting: true);
+  }
+  final WebSocketClient Function(OnWebSocketData, OnWebSocketClosed,
+      OnWebSocketError)? socketFactory;
+
+  late final SocketTracker socketTracker = SocketTracker(clock: reconnectClock);
+  final Duration Function()? reconnectClock;
+  final DateTime Function()? wallClock;
+  DateTime get now => wallClock?.call() ?? DateTime.now();
+  NetworkConnectionSnapshot get connectionSnapshot => socketTracker.connectionSnapshot;
+  Object? get callbackSocket => Zone.current[_socketZone];
+  Object? get socketIdentity => _socketIdentity;
+
+  bool isCallbackCurrent(Object? socket) =>
+      (socket == null || identical(socket, _socketIdentity)) &&
+      (_callbackSdkAttempt == null || identical(_callbackSdkAttempt, _sdkAttempt));
+
+  bool matchesSessionCredentials(String userId, {String? accessToken,
+      String? apiHost, String? wsHost}) {
+    final context = chat.chatContext;
+    return context.currentUserId == userId && context.accessToken == accessToken &&
+        context.apiHost == (apiHost ?? context.apiHost) &&
+        context.wsHost == (wsHost ?? context.wsHost);
+  }
+
+  bool isLoginTransportCurrent(Object? socket) =>
+      isCallbackCurrent(socket) && webSocketClient.isConnected() &&
+      _sdkAttempt?.isActive == true;
+
+  void authenticatedSocket() {
+    if (!isLoginTransportCurrent(callbackSocket)) return;
+    _callbackSdkAttempt?.authenticated();
+  }
+
+  void replaceSessionOwner() {
+    _retryWithoutSessionKey = false;
+    _authenticatedSessionIdentity = Object();
+    chat.sessionManager.cleanUp();
+  }
+
+  void authenticatedTransport() {
+    if (!isLoginTransportCurrent(callbackSocket) ||
+        !connectionSnapshot.authenticated) return;
+    _cancelReconnectTimers();
+    _serverRetryAt = null;
+    _finishAttempt();
+    _authRequired = false;
+    _retryWithoutSessionKey = false;
+    _preserveRecoverySession = false;
+    _refreshedLogin = null;
+    _retryBudgetExhausted = false;
+    _completeRecovery(TransportRecoveryResult.authenticated);
+  }
+
+  void cancelReconnectTimers() {
+    _cancelReconnectTimers();
+    _finishAttempt();
+  }
+
+  ConnectionAttemptSnapshot getConnectionAttempt() => _getConnectionAttempt();
+  Future<bool> advanceReconnect() => _advanceReconnect();
+  Future<TransportRecoveryResult> recoverTransport({Duration? deadline}) =>
+      _recoverTransport(deadline: deadline);
+  bool Function() requireAuthentication() => _requireAuthentication();
+  void failTransportAttempt(Object error) => _failAttempt(error);
+  void sessionRefreshed() => _sessionRefreshed();
+  void retryAfterTransientError(Object error) {
+    _authRequired = false;
+    _retryWithoutSessionKey = true;
+    _preserveRecoverySession = true;
+    if (error is RateLimitExceededException && error.retryAfter != null &&
+        error.retryAfter! > _serverDelay) {
+      recordRetryAfter(error.retryAfter!);
+    }
+    runZoned(() => _failAttempt(error), zoneValues: {
+      _connectionAttemptZone: null,
+      _socketZone: null,
+      _sdkAttemptZone: null,
+      _sdkReservationZone: null,
+    });
+  }
+  Future<bool> reconnectAfterSessionRefresh({bool restartTransport = false}) {
+    if (_retryBudgetExhausted) return Future.value(false);
+    return runZoned(() async {
+      if (!restartTransport && _scheduledReconnect != null) return true;
+      if (!restartTransport) {
+        if (hasAuthenticatedTransport) return true;
+        return reconnect(reset: true);
+      }
+      if (_authRequired || chat.chatContext.currentUserId == null) return false;
+      if (chat.isBackground) {
+        _failAttempt(ConnectionCanceledException());
+        return false;
+      }
+      _cancelReconnectTimers();
+      _recoveryRetryAfterTimer?.cancel();
+      _recoveryRetryAfterTimer = null;
+      chat.commandManager.clearCompleterMap();
+      chat.commandManager.cancelAckTimers();
+      _replaceTransport();
+      final attempt = _connectionAttempt;
+      final login = chat.chatContext.loginCompleter;
+      if (login != null && !login.isCompleted) _refreshedLogin = login;
+      if (attempt != null) {
+        if (_serverDelay > Duration.zero) {
+          _waitForRecoveryRetryAfter(attempt);
+        } else {
+          await _startRecovery(attempt);
+        }
+        return true;
+      }
+      if (login != null && !login.isCompleted) {
+        await _runBoundedReconnect(() => _reconnect(
+            canStart: () => _isAttemptCurrent && !chat.isBackground &&
+                !_authRequired && identical(login, chat.chatContext.loginCompleter)));
+        return true;
+      }
+      return doReconnect(reset: !_retryWithoutSessionKey, foregroundOnly: true);
+    }, zoneValues: {
+        _connectionAttemptZone: null,
+        _socketZone: null,
+        _sdkAttemptZone: null,
+        _sdkReservationZone: null,
+      });
+  }
+  DateTime recordRetryAfter(Duration delay) =>
+      _serverRetryAt = now.add(delay);
+  void respectRetryAfter(Duration delay, {DateTime? retryAt}) =>
+      _respectRetryAfter(delay, retryAt: retryAt);
+  bool get isRecoveringTransport => _recovery != null;
+
+  ConnectionManager({required this.chat, this.socketFactory, this.reconnectClock,
+      this.wallClock}) {
+    webSocketClient = createWebSocketClient();
     _currentState = DisconnectedState(chat: chat);
   }
+
+  WebSocketClient createWebSocketClient() => _createWebSocketClient();
 
   bool changeState(BaseConnectionState state) {
     if (_currentState == state) {
       return false;
     }
 
+    final previous = _currentState;
+    if (previous is DelayedConnectingState) previous.cancelRetryAfterTimer();
     _currentState = state;
     sbLog.i(StackTrace.current, _currentState.runtimeType.toString());
     return true;
@@ -143,7 +277,85 @@ class ConnectionManager {
     String? accessToken,
     String? apiHost,
     String? wsHost,
+  }) {
+    final joiningLogin = (isConnecting() || isReconnecting()) &&
+        matchesSessionCredentials(userId, accessToken: accessToken,
+            apiHost: apiHost, wsHost: wsHost) &&
+        chat.chatContext.loginCompleter?.isCompleted == false;
+    final owner = joiningLogin ? _publicConnectIdentity :
+        _publicConnectIdentity = Object();
+    return runZoned(() => _connect(userId, nickname: nickname,
+        accessToken: accessToken, apiHost: apiHost, wsHost: wsHost),
+        zoneValues: {
+          _publicConnectZone: owner,
+          _connectionAttemptZone: null,
+          _socketZone: null,
+          _sdkAttemptZone: null,
+          _sdkReservationZone: null,
+        });
+  }
+
+  Future<User> _connect(
+    String userId, {
+    String? nickname,
+    String? accessToken,
+    String? apiHost,
+    String? wsHost,
   }) async {
+    final serverDelay = _serverDelay;
+    if (serverDelay > Duration.zero) {
+      final state = _currentState;
+      if (state is DelayedConnectingState) {
+        return state.connect(userId, nickname: nickname, accessToken: accessToken,
+            apiHost: apiHost, wsHost: wsHost);
+      }
+      const retryAfterField = 'retry_after';
+      final retryAfter = (serverDelay.inMicroseconds /
+          Duration.microsecondsPerSecond).ceil();
+      chat.eventManager.notifyConnectionDelayed(retryAfter);
+      throw ServerOverloadedException(data: {retryAfterField: retryAfter});
+    }
+    if (_serverRetryOwner != null) _cancelReconnectTimers();
+    final sameCredentials = matchesSessionCredentials(userId,
+        accessToken: accessToken, apiHost: apiHost, wsHost: wsHost);
+    final replacingCredentials = chat.chatContext.currentUserId != null &&
+        !sameCredentials;
+    final clearing = _clearingSocket != null &&
+        identical(_clearingSocket, _socketIdentity);
+    if (clearing || _currentState is DelayedConnectingState ||
+        (isConnected() && sameCredentials && !hasAuthenticatedTransport) ||
+        _recovery != null || (isDisconnected() && replacingCredentials) ||
+        (isReconnecting() && sameCredentials &&
+            chat.chatContext.loginCompleter == null)) {
+      final login = chat.chatContext.loginCompleter;
+      final socket = _socketIdentity;
+      if (_reconnectNotificationPending) notifyReconnectFailed();
+      if (!_isPublicConnectCurrent || !identical(socket, _socketIdentity)) {
+        throw ConnectionCanceledException();
+      }
+      _cancelAttempt(TransportRecoveryResult.cancelled);
+      if (identical(login, chat.chatContext.loginCompleter)) {
+        chat.chatContext.loginCompleter = null;
+      }
+      if (login != null && !login.isCompleted) {
+        login.completeError(ConnectionCanceledException());
+      }
+      _replaceTransport();
+      if (replacingCredentials) {
+        final clearing = doDisconnect(clear: true);
+        final socket = _socketIdentity;
+        await clearing;
+        if (!identical(socket, _socketIdentity) ||
+            !identical(Zone.current[_publicConnectZone], _publicConnectIdentity)) {
+          throw ConnectionCanceledException();
+        }
+      }
+      changeState(DisconnectedState(chat: chat));
+    }
+    _authRequired = false;
+    _preserveRecoverySession = false;
+    _retryWithoutSessionKey = false;
+    _retryBudgetExhausted = false;
     return await _currentState.connect(
       userId,
       nickname: nickname,
@@ -157,15 +369,73 @@ class ConnectionManager {
     await _currentState.disconnect(logout: logout);
   }
 
+  // [byUser] is an explicit reconnect() call by the app. An automatic reconnect does
+  // not open a socket while the app is backgrounded; the resume path does.
   Future<bool> reconnect({required bool reset, bool byUser = false}) async {
-    return await _currentState.reconnect(reset: reset, byUser: byUser);
+    if (Zone.current[_budgetRenewalGrantedZone] == true) {
+      return await _currentState.reconnect(reset: reset, byUser: byUser);
+    }
+    return await runZoned(
+        () => _currentState.reconnect(reset: reset, byUser: byUser),
+        zoneValues: {_budgetRenewalDeniedZone: true});
+  }
+
+  /// Reconnects after a network interface change (e.g., Wi-Fi ↔ cellular).
+  ///
+  /// On network change the existing TCP socket is stale, so we:
+  ///   1. Immediately fail all in-flight message completers.
+  ///   2. Cancel all pending ACK timers (avoids 30-second AckTimeout delay).
+  ///   3. Cancel any pending reconnect timers so they don't fire concurrently.
+  ///   4. Close the WebSocket (fire-and-forget; _onWebSocketClosed clears state).
+  ///   5. Cancel the _reconnectIfNeededTimer that _onWebSocketClosed just set,
+  ///      since we drive the reconnect ourselves.
+  ///   6. Start doReconnect(reset: true) for a fresh connection with no backoff.
+  Future<void> reconnectForNetworkChange() async {
+    bool canReconnect() => !chat.isBackground && !_authRequired && _isAttemptCurrent;
+    if (!canReconnect() || _recovery != null || _serverDelay > Duration.zero) return;
+    if (chat.chatContext.currentUser == null &&
+        chat.chatContext.currentUserId == null) return;
+    await _runBoundedReconnect(() async {
+      sbLog.i(StackTrace.current);
+
+      // 1 & 2. Fail pending messages immediately and cancel ACK timers.
+      chat.commandManager.clearCompleterMap();
+      chat.commandManager.cancelAckTimers();
+
+      // 3. Cancel any pending reconnect timers.
+      reconnectTimer?.cancel();
+      reconnectTimer = null;
+
+      // 4. Close the existing WS (triggers _onWebSocketClosed → sets
+      //    _reconnectIfNeededTimer, which we cancel in step 5).
+      // close() is a no-op when _webSocketChannel is null, so calling it
+      // unconditionally also covers the "connecting but not yet connected" case
+      // where isConnected() returns false but a socket is in progress.
+      await webSocketClient.close(reason: 'Network change - reconnecting');
+
+      // 5. Cancel the timer _onWebSocketClosed just set, so it doesn't
+      //    fire a second reconnect attempt in 1 second.
+      _reconnectIfNeededTimer?.cancel();
+      _reconnectIfNeededTimer = null;
+
+      // 6. Start a fresh reconnect immediately (reset: true resets backoff counter).
+      if (!canReconnect()) return;
+      await doReconnect(reset: true, foregroundOnly: true);
+    });
   }
 
   Future<void> enterBackground() async {
+    if (chat.chatContext.currentUser != null &&
+        chat.chatContext.sessionKey == null && _connectionAttempt != null) {
+      _preserveRecoverySession = true;
+      _retryWithoutSessionKey = true;
+    }
+    _cancelAttempt(TransportRecoveryResult.cancelled);
     return await _currentState.enterBackground();
   }
 
   Future<void> enterForeground() async {
+    if (_authRequired) chat.sessionManager.renotifyExpiredCredentials();
     return await _currentState.enterForeground();
   }
 
@@ -184,24 +454,17 @@ class ConnectionManager {
       ..currentUserId = userId
       ..accessToken = accessToken
       ..nickname = nickname
-      ..apiHost = apiHost ?? getDefaultApiHost()
+      ..apiHost = apiHost ?? chat.chatContext.apiHost ?? getDefaultApiHost()
       ..apiHeaders = getDefaultApiHeader();
 
     if (fromWebSocket) {
-      // A new attempt is taking over the login completer; settle the one it
-      // replaces so anything that adopted its future — a same-user connect() gets
-      // it back from ReconnectingState.connect — settles instead of hanging on the
-      // now-orphaned completer. (A plain reconnect reuses the completer via
-      // _reconnect without setLoginInfo and completes it on LOGI, so it is not
-      // affected here.) The prior attempt's future.ignore() covers the no-adopter
-      // case. (CLNP-8835)
-      final previous = chat.chatContext.loginCompleter;
-      if (previous != null && !previous.isCompleted) {
-        previous.completeError(ConnectionCanceledException());
-      }
       chat.chatContext
-        ..wsHost = wsHost ?? _getDefaultWsHost()
-        ..loginCompleter = Completer();
+        ..wsHost = wsHost ?? chat.chatContext.wsHost ?? _getDefaultWsHost();
+      final preserved = chat.chatContext.loginCompleter;
+      if (preserved == null || preserved.isCompleted ||
+          !identical(preserved, _refreshedLogin)) {
+        chat.chatContext.loginCompleter = Completer();
+      }
     }
   }
 
@@ -212,26 +475,12 @@ class ConnectionManager {
     String? apiHost,
     String? wsHost,
     bool isDelayedConnecting = false,
-    bool byUser = false,
-    int? generation,
+    bool Function()? shouldStart,
   }) async {
+    final socket = _socketIdentity;
+    if (!_isPublicConnectCurrent || !_isSocketStartCurrent(socket) ||
+        shouldStart?.call() == false) throw ConnectionCanceledException();
     sbLog.i(StackTrace.current, 'userId: $userId');
-
-    // A timer-driven reconnect supplies its generation (claimed synchronously by
-    // doReconnect). Reject a stale attempt HERE — before changeState()/setLoginInfo()
-    // mutate shared login state below. setLoginInfo() overwrites wsHost and
-    // completeError()s + replaces the login completer, so a stale delayed-reconnect
-    // timer that resumed (e.g. across its callback's `await onReconnecting()`) after
-    // a newer connect/reconnect installed fresh credentials would otherwise clobber
-    // the newer host and fail the newer attempt's (possibly adopted) login future.
-    // A direct connect passes no generation and claims its own below, so it is never
-    // stale here. The post-await check further down still guards a supersede during
-    // this attempt's own _getWebSocketParams(). (CLNP-8835)
-    if (generation != null && generation != _connectGeneration) {
-      sbLog.i(StackTrace.current,
-          'connect superseded before setup; abort without touching login state');
-      throw ConnectionCanceledException();
-    }
 
     if (!isDelayedConnecting) {
       chat.connectionManager.changeState(ConnectingState(chat: chat));
@@ -245,17 +494,8 @@ class ConnectionManager {
       apiHost: apiHost,
       wsHost: wsHost,
     );
-    // This attempt's generation: for a reconnect it was claimed synchronously by
-    // doReconnect (passed in) so a paused doConnect is marked stale the moment a
-    // newer reconnect is accepted — not only once its Timer runs; a direct connect
-    // claims its own. The stale/defer checks after the setup await use it. (CLNP-8835)
-    final myGeneration = generation ?? ++_connectGeneration;
-    // Register an error handler on THIS attempt's completer NOW, before the first
-    // await below. A concurrent teardown (doDisconnect) can completeError it while
-    // we're still paused in setup, and the stale/defer checks below abort by
-    // throwing rather than awaiting it — so without this the teardown's error would
-    // surface as an uncaught async error. (CLNP-8835)
-    chat.chatContext.loginCompleter?.future.ignore();
+    final login = chat.chatContext.loginCompleter!;
+    login.future.then<void>((_) {}, onError: (Object _, StackTrace __) {});
 
     // ===== Connect =====
     final params = {
@@ -268,191 +508,40 @@ class ConnectionManager {
       'include_extra_data': chat.extraData.join(','),
       'include_poll_details': '1',
     };
-    params.addAll(await _getWebSocketParams(userId: userId));
+    try {
+      params.addAll(await _getWebSocketParams(userId: userId));
+      if (!_isPublicConnectCurrent ||
+          shouldStart?.call() == false || !_isSocketStartCurrent(socket)) {
+        throw ConnectionCanceledException();
+      }
+    } catch (error, stack) {
+      if (!login.isCompleted) login.completeError(error, stack);
+      if (identical(login, chat.chatContext.loginCompleter)) {
+        chat.chatContext.loginCompleter = null;
+      }
+      rethrow;
+    }
 
     final url =
         '${chat.chatContext.wsHost}/?${Uri(queryParameters: params).query}';
-
-    // Test seam: pause here (the window _getWebSocketParams() would occupy) so a
-    // test can supersede the shared completer / flip isBackground. (CLNP-8835)
-    if (isDelayedConnecting && delayedConnectGateForTest != null) {
-      delayedConnectGateReachedForTest?.complete();
-      await delayedConnectGateForTest!.future;
-    }
-
-    // Superseded during setup? A newer connect/reconnect (its generation already
-    // bumped synchronously when it was accepted), or a teardown (doDisconnect
-    // bumps it too), owns things now — abort WITHOUT opening a socket or touching
-    // the completer. Applies to EVERY attempt (delayed or plain), so a connect
-    // that raced a disconnect/logout can't open a socket with torn-down
-    // credentials, and a delayed one won't crash a newer attempt's LOGI handler by
-    // completing the SAME completer it reuses. (CLNP-8835)
-    if (myGeneration != _connectGeneration) {
-      sbLog.i(StackTrace.current, 'connect superseded during setup; abort');
-      // Never touch the completer — a newer attempt owns it now, and any teardown
-      // error on ours is already handled by the ignore() above.
-      throw ConnectionCanceledException();
-    }
-
-    // Still the current attempt: if the app backgrounded while _getWebSocketParams()
-    // awaited above (a window the timer callback's pre-doConnect check can't see),
-    // defer instead of opening a socket into a hidden/suspended tab (mirror
-    // _reconnect). We still own the completer, so cancel it and stay paused in
-    // ReconnectingState for the resume path. Explicit/byUser connects proceed.
-    // (CLNP-8835)
-    if (isDelayedConnecting && !byUser && chat.isBackground) {
-      sbLog.i(StackTrace.current,
-          'delayed connect backgrounded during setup; defer to foreground');
-      // We passed the stale check, so we still own the completer. SETTLE it (with
-      // ConnectionCanceled) before throwing: a same-user SendbirdChat.connect()
-      // issued in ReconnectingState adopts this completer's future
-      // (ReconnectingState.connect returns it), and the resume path replaces the
-      // completer via setLoginInfo — so if we left it incomplete, that public call
-      // would hang forever. The ignore() above covers the no-adopter case, and the
-      // resume re-issues via a fresh doConnect. (CLNP-8835)
-      final completer = chat.chatContext.loginCompleter;
-      if (completer != null && !completer.isCompleted) {
-        completer.completeError(ConnectionCanceledException());
-      }
-      throw ConnectionCanceledException();
-    }
-    if (isDelayedConnecting) lastAutoConnectDelayedForTest = true;
 
     runZonedGuarded(() {
       sbLog.d(StackTrace.current, 'webSocketClient?.connect()');
 
       chat.chatContext.connectingUrl = url;
       chat.statManager.startWsConnectStat(hostUrl: url);
-      webSocketClient.connect(url: url, accessToken: accessToken);
-    }, (e, s) async {
-      sbLog.e(StackTrace.current, 'e: $e');
-
-      if (!isDisconnected()) {
-        if (!isDelayedConnecting) {
-          changeState(DisconnectedState(chat: chat));
-        }
-
-        if (chat.chatContext.loginCompleter != null &&
-            !chat.chatContext.loginCompleter!.isCompleted) {
-          if (e is SendbirdException) {
-            chat.statManager.endWsConnectStat(
-              hostUrl: url,
-              success: false,
-              errorCode: e.code,
-              errorDescription: e.message,
-              accumTrial: isDelayedConnecting
-                  ? chat.chatContext.reconnectTask?.retryCount ?? 1
-                  : 1,
-              isSoftRateLimited: isDelayedConnecting,
-            );
-
-            //+ [DBManager]
-            if (chat.dbManager.isEnabled()) {
-              // Gate the DB lookup's ChatContext writes on THIS attempt still being
-              // current (a clear/logout/newer attempt bumps the generation during the
-              // lookup's awaits), so it can't resurrect torn-down user state.
-              // (CLNP-8835)
-              final user = await chat.dbManager.getLoginInfoByException(
-                userId,
-                e,
-                isValid: () => myGeneration == _connectGeneration,
-              );
-              // Re-check after the await: a teardown/newer attempt may have run. If
-              // stale, abort — don't complete a completer a newer attempt now owns
-              // (double-complete / wrong user), and don't reconnect after a logout.
-              // (CLNP-8835)
-              if (myGeneration != _connectGeneration) {
-                return;
-              }
-              if (user != null) {
-                final completer = chat.chatContext.loginCompleter;
-                if (completer != null && !completer.isCompleted) {
-                  completer.complete(user);
-                }
-                chat.chatContext.loginCompleter = null;
-
-                if (chat.chatContext.isChatConnected) {
-                  await chat.connectionManager.reconnect(reset: true);
-                }
-                return;
-              }
-            }
-            //- [DBManager]
-
-            if (isDelayedConnecting) {
-              await chat.connectionManager.doReconnect(
-                reset: false,
-                isDelayedConnecting: true,
-              );
-            } else {
-              if (chat.chatContext.loginCompleter != null &&
-                  !chat.chatContext.loginCompleter!.isCompleted) {
-                chat.chatContext.loginCompleter?.completeError(e);
-              }
-            }
-          } else {
-            final exception = WebSocketFailedException(message: e.toString());
-
-            chat.statManager.endWsConnectStat(
-              hostUrl: url,
-              success: false,
-              errorCode: exception.code,
-              errorDescription: exception.message,
-              accumTrial: isDelayedConnecting
-                  ? chat.chatContext.reconnectTask?.retryCount ?? 1
-                  : 1,
-              isSoftRateLimited: isDelayedConnecting,
-            );
-
-            if (isDelayedConnecting) {
-              await chat.connectionManager.doReconnect(
-                reset: false,
-                isDelayedConnecting: true,
-              );
-            } else {
-              if (chat.chatContext.loginCompleter != null &&
-                  !chat.chatContext.loginCompleter!.isCompleted) {
-                chat.chatContext.loginCompleter?.completeError(exception);
-              }
-            }
-          }
-        }
-      }
-    });
+      _connectSocket(url, accessToken: accessToken);
+    }, (e, s) => _handleConnectError(e, socket, login,
+        userId, url, isDelayedConnecting));
 
     final User user;
     if (isDelayedConnecting) {
-      user = await chat.chatContext.loginCompleter!.future;
+      user = await login.future;
     } else {
-      user = await chat.chatContext.loginCompleter!.future.timeout(
-          Duration(seconds: chat.chatContext.options.connectionTimeout),
-          onTimeout: () async {
-        final e = LoginTimeoutException();
-
-        chat.statManager.endWsConnectStat(
-          hostUrl: url,
-          success: false,
-          errorCode: e.code,
-          errorDescription: e.name,
-          accumTrial: 1,
-          isSoftRateLimited: isDelayedConnecting,
-        );
-
-        await doDisconnect(clear: true);
-        throw e;
-      });
+      user = await _waitForLogin(login, socket, url);
     }
 
     // After 'LOGI' received
-    // We're connected now, so this attempt is no longer a deferred delayed
-    // reconnect awaiting resume: clear the resume-as-delayed latch. doReconnect
-    // sets it per attempt but nothing clears it on success, and a background
-    // teardown now PRESERVES it (fromEnterBackground) — so without clearing it
-    // here a delayed reconnect that SUCCEEDED would leave it set, and the next
-    // ordinary background/resume would wrongly resume via the delayed (soft-rate-
-    // limit / access-token) path instead of a plain session-key reconnect.
-    // (CLNP-8835)
-    _resumeReconnectAsDelayed = false;
     chat.statManager.endWsConnectStat(
       hostUrl: url,
       success: true,
@@ -475,46 +564,28 @@ class ConnectionManager {
     int? reasonCodeForDelayedConnectingState,
     String? messageForDelayedConnectingState,
   }) async {
+    if (clear || logout || fromEnterBackground) {
+      _cancelAttempt(TransportRecoveryResult.cancelled);
+    }
+    if (clear || logout) replaceSessionOwner();
+    if (logout) {
+      _authRequired = false;
+      _serverRetryAt = null;
+      _preserveRecoverySession = false;
+      _retryBudgetExhausted = false;
+      _refreshedLogin = null;
+    }
+    socketTracker.invalidateConnection();
+    if (logout || clear) {
+      _socketIdentity = Object();
+      _clearingSocket = _socketIdentity;
+    }
     sbLog.i(
       StackTrace.current,
       'clear: $clear, logout: $logout, userId: ${chat.chatContext.currentUserId}',
     );
 
-    // Clear a pending "resume as delayed" intent only on a FOREGROUND teardown:
-    // there the deferred delayed retry is being abandoned or replaced by a fresh
-    // reconnect (logout, a foreground ws-close that reconnects immediately,
-    // connecting a different user…), so the latch must not leak into that later
-    // reconnect and mis-tag it soft-rate-limited. A BACKGROUND-driven teardown is
-    // the opposite — it DEFERS the active reconnect until foreground, so it must
-    // PRESERVE the latch (DisconnectedState.enterForeground consumes it on
-    // resume). Key off chat.isBackground, not only fromEnterBackground: the
-    // explicit enterBackground path sets fromEnterBackground, but the hidden-tab
-    // ws-error defer reaches here via the state's own disconnect()
-    // (_reconnectIfNeeded -> ReconnectingState.disconnect) WITHOUT it — both are
-    // background defers and both must keep the latch. A stale latch left by a
-    // background abandon (e.g. logout) is harmless: no reconnect runs without a
-    // user, and the next successful connect clears it on LOGI. The delayed-defer's
-    // own preceding doDisconnect runs before it sets the flag, so this doesn't
-    // clobber that path. (CLNP-8835)
-    if (!fromEnterBackground && !chat.isBackground) {
-      _resumeReconnectAsDelayed = false;
-    }
-    // Invalidate any in-progress connect attempt: bump the generation before the
-    // first await below, so a delayed doConnect paused in its setup await sees it's
-    // stale on resume and aborts — instead of opening a socket with torn-down
-    // credentials or dereferencing a cleared loginCompleter. (CLNP-8835)
-    ++_connectGeneration;
-
-    // Settle the in-flight login completer so an adopter — a same-user connect()
-    // that got this future back from ReconnectingState.connect — can't hang. When
-    // the local DB is enabled we normally leave completion to doConnect's
-    // offline-login path (it may complete the completer with a cached user on a
-    // connection failure), so we skip it here. But an abandoning teardown (clear /
-    // logout) has no such follow-up: logout runs no replacement attempt, and the
-    // stale doConnect deliberately won't touch the completer, so cleanUp() would
-    // just drop the reference and strand the adopted future. Settle it here for
-    // abandons regardless of DB. (CLNP-8835)
-    if (chat.dbManager.isEnabled() == false || clear || logout) {
+    if (clear || logout || chat.dbManager.isEnabled() == false) {
       if (chat.chatContext.loginCompleter != null &&
           !chat.chatContext.loginCompleter!.isCompleted) {
         chat.chatContext.loginCompleter
@@ -525,26 +596,45 @@ class ConnectionManager {
     if (isReconnecting()) {
       reconnectTimer?.cancel();
       reconnectTimer = null;
+      _sdkReservation = null;
+    }
+
+    final disconnectConnect = _publicConnectIdentity;
+    final publicConnect = Zone.current[_publicConnectZone];
+    final disconnectSocket = _socketIdentity;
+    final disconnectAttempt = _sdkAttempt;
+    final disconnectReservation = _sdkReservation;
+    bool supersededBackgroundClose() {
+      if (!identical(disconnectConnect, _publicConnectIdentity)) {
+        if (publicConnect != null) throw ConnectionCanceledException();
+        return true;
+      }
+      return !identical(disconnectSocket, _socketIdentity) ||
+        (fromEnterBackground && (
+            !identical(disconnectAttempt, _sdkAttempt) ||
+            !identical(disconnectReservation, _sdkReservation)));
     }
 
     // Check
     if (!isDisconnected()) {
       await webSocketClient.close();
     }
+    if (supersededBackgroundClose()) return;
 
     // The request-dedup cache is per-connection session state; drop it on every
-    // WS teardown (background/network/logout) so a reconnect — or an HTTP
-    // request made while the socket is down — never reuses a previous session's
-    // result.
+    // WS teardown so a reconnect never reuses a previous session's result.
     chat.apiClient.clearRequestDedup();
 
     final disconnectedUserId = chat.chatContext.currentUserId ?? '';
 
+    if (clear && _reconnectNotificationPending) {
+      notifyReconnectFailed();
+      if (supersededBackgroundClose()) return;
+    }
+
     if (clear || logout) {
-      // The connected span ends here without a disconnect stat (logout, or
-      // connecting a different user via doDisconnect(clear: true)); close it so a
-      // stale span can't be consumed by the next connection's socket close.
-      // (CLNP-8835)
+      // The connected span ends here without a disconnect stat; close it so it
+      // can't be consumed by the next connection's socket close. (CLNP-8835)
       chat.statManager.closeWsSpan();
 
       chat.messageQueueMap.forEach((key, q) => q.cleanUp());
@@ -559,6 +649,7 @@ class ConnectionManager {
 
       if (logout) {
         await chat.eventDispatcher.onLogout();
+        if (supersededBackgroundClose()) return;
 
         chat.chatContext.cleanUp();
         chat.collectionManager.cleanUpGroupChannelCollections();
@@ -567,30 +658,31 @@ class ConnectionManager {
         //+ [DBManager]
         if (chat.dbManager.isEnabled()) {
           await chat.dbManager.clear();
+          if (supersededBackgroundClose()) return;
         }
         //- [DBManager]
 
         await chat.deviceTokenManager.cleanUp();
+        if (supersededBackgroundClose()) return;
         await MessageRetentionManager().clearConfigTs(chat.chatContext.appId);
+        if (supersededBackgroundClose()) return;
       }
     } else {
       await chat.eventDispatcher.onDisconnected();
     }
-
-    if (disconnectResumeGateForTest != null) {
-      disconnectResumeGateReachedForTest?.complete();
-      await disconnectResumeGateForTest!.future;
-    }
+    if (supersededBackgroundClose()) return;
 
     if (fromEnterBackground &&
         !chat.isBackground &&
         !isReconnecting() &&
         timeForDelayedConnectingState == null) {
       sbLog.i(StackTrace.current, 'reconnect()');
-      chat.connectionManager.reconnect(reset: true); // Check
+      runZoned(() => chat.connectionManager.reconnect(reset: true),
+          zoneValues: {_budgetRenewalGrantedZone: true}); // Check
     } else {
       if (isReconnecting() && timeForDelayedConnectingState == null) {
-        chat.eventManager.notifyReconnectFailed();
+        notifyReconnectFailed();
+        if (supersededBackgroundClose()) return;
       }
 
       changeState(DisconnectedState(
@@ -603,17 +695,33 @@ class ConnectionManager {
         messageForDelayedConnectingState: messageForDelayedConnectingState,
       ));
 
+      _clearingSocket = null;
       if (clear && disconnectedUserId.isNotEmpty) {
         chat.eventManager.notifyDisconnected(disconnectedUserId);
+        if (supersededBackgroundClose()) return;
       }
     }
   }
 
   Future<bool> doReconnect({
+    bool foregroundOnly = false,
     bool reset = false,
     bool isDelayedConnecting = false,
-    bool byUser = false,
+    bool restartWithoutLogin = false,
   }) async {
+    if (_authRequired || (foregroundOnly && chat.isBackground)) return false;
+    if (_recovery != null) return true;
+    if (_serverDelay > Duration.zero) {
+      _restoreServerRetry();
+      return false;
+    }
+    if (isReconnecting() && _sdkAttempt?.isActive == true &&
+        webSocketClient.isConnected()) return true;
+    final socket = _socketIdentity;
+    if (!isCallbackCurrent(socket)) return false;
+    if (reset && Zone.current[_budgetRenewalDeniedZone] != true) {
+      _resetExhaustedRetryBudget(judgeTask: !_hasPendingAttempt);
+    }
     sbLog.i(StackTrace.current,
         'reset: $reset, isDelayedConnecting: $isDelayedConnecting');
 
@@ -622,38 +730,43 @@ class ConnectionManager {
       doNotCallReconnectStartedEvent = true;
     }
 
+    final task = chat.chatContext.reconnectTask;
+    if (task == null || task.exceedRetryCount) {
+      sbLog.w(StackTrace.current, 'exceedRetryCount and hasRetriedLastChance');
+      if (task != null) {
+        _preserveRecoverySession = true;
+        _retryWithoutSessionKey = true;
+        _cancelAttempt(TransportRecoveryResult.cancelled);
+        _replaceTransport();
+        _failPendingLogin(ConnectionCanceledException());
+        changeState(DisconnectedState(chat: chat));
+        _retryBudgetExhausted = true;
+        notifyReconnectFailed();
+        return false;
+      }
+      disconnect(logout: false);
+      return false;
+    }
+
     if (chat.chatContext.currentUser == null &&
         chat.chatContext.sessionKey == null &&
         chat.chatContext.currentUserId != null) {
       isDelayedConnecting = true;
-    } else if (chat.chatContext.currentUser == null ||
-        chat.chatContext.sessionKey == null) {
+    } else if ((chat.chatContext.currentUser == null && !restartWithoutLogin &&
+        (_refreshedLogin == null ||
+            !identical(_refreshedLogin, chat.chatContext.loginCompleter))) ||
+        (chat.chatContext.sessionKey == null && !_retryWithoutSessionKey)) {
+      if (chat.chatContext.currentUser != null &&
+          chat.chatContext.sessionKey == null) {
+        _preserveRecoverySession = true;
+        _retryWithoutSessionKey = true;
+      }
       changeState(DisconnectedState(chat: chat));
-      return false;
-    }
-
-    final task = chat.chatContext.reconnectTask;
-    if (task == null || (task.exceedRetryCount && task.hasRetriedLastChance)) {
-      sbLog.w(StackTrace.current, 'exceedRetryCount and hasRetriedLastChance');
-      disconnect(logout: task != null);
+      notifyReconnectFailed();
       return false;
     }
 
     changeState(ReconnectingState(chat: chat));
-    // Record THIS attempt's delayed-ness up front (post-inference), so:
-    //  - a superseding reconnect (explicit byUser, or a fresh auto attempt)
-    //    overwrites any stale latch from an earlier attempt — the reconnectTimer
-    //    is a single field, so only this attempt's timer survives; and
-    //  - a resume that preempts the reconnect timer still consumes the right
-    //    value (it's set here, not later at the defer).
-    // Consumed by ReconnectingState.enterForeground on resume. (CLNP-8835)
-    _resumeReconnectAsDelayed = isDelayedConnecting;
-    // Claim the attempt generation now — synchronously, as this reconnect is
-    // accepted — not later when the Timer runs. That way a delayed doConnect
-    // paused in its setup await is marked stale the instant a newer reconnect is
-    // scheduled, closing the schedule-vs-fire window. Passed into the Timer's
-    // doConnect below. (CLNP-8835)
-    final myGeneration = ++_connectGeneration;
     chat.chatContext.reconnectTask?.increaseRetryCount(reset: reset); // Check
 
     sbLog.i(
@@ -662,66 +775,60 @@ class ConnectionManager {
     );
 
     reconnectTimer?.cancel();
-    reconnectTimer = Timer(
-      Duration(seconds: chat.chatContext.reconnectTask!.backOffPeriod),
-      () async {
+    final delay = Duration(seconds: chat.chatContext.reconnectTask!.backOffPeriod);
+    bool canStart() {
+      if (!foregroundOnly || !chat.isBackground) return true;
+      _cancelScheduledSdkReconnect(socket);
+      return false;
+    }
+    Future<void> reconnectAction() async {
+      if (!canStart()) return;
+      if (!_isSocketStartCurrent(socket)) return;
+      try {
         sbLog.i(
           StackTrace.current,
           '[Timer() => RUN] ${chat.chatContext.reconnectTask?.backOffPeriod}sec, ${chat.chatContext.reconnectTask?.retryCount}/${chat.chatContext.reconnectTask?.config.maximumRetryCount}',
         );
 
-        if (chat.chatContext.reconnectTask?.retryCount == 1) {
+        if (chat.chatContext.reconnectTask?.retryCount == 1 ||
+            !_reconnectNotificationPending) {
           if (!doNotCallReconnectStartedEvent) {
             await chat.eventDispatcher.onReconnecting();
-            chat.eventManager.notifyReconnectStarted();
+            if (!canStart() || !_isSocketStartCurrent(socket)) return;
+            notifyReconnectStarted();
+            if (!canStart() || !_isSocketStartCurrent(socket)) return;
           }
         }
 
         if (isDelayedConnecting) {
           if (chat.chatContext.currentUserId != null) {
-            // Fast path: skip the work if we're already backgrounded. doConnect
-            // re-checks again right before the socket open, since the app can also
-            // background during doConnect's _getWebSocketParams() await — which
-            // this check can't see. The resume path (enterForeground -> doReconnect)
-            // re-issues it as delayed via _resumeReconnectAsDelayed (set at the top
-            // of this doReconnect) rather than a plain reconnect. (CLNP-8835)
-            if (!byUser && chat.isBackground) {
-              sbLog.i(StackTrace.current,
-                  'delayed reconnect reached socket-open while backgrounded; defer to foreground');
-              return;
-            }
-            try {
-              await doConnect(
-                chat.chatContext.currentUserId!,
-                nickname: chat.chatContext.nickname,
-                accessToken: chat.chatContext.accessToken,
-                apiHost: chat.chatContext.apiHost,
-                wsHost: chat.chatContext.wsHost,
-                isDelayedConnecting: true,
-                byUser: byUser,
-                generation: myGeneration,
-              );
-            } on ConnectionCanceledException {
-              // doConnect backgrounded during setup and deferred; stay paused in
-              // ReconnectingState, the resume path re-issues it. (CLNP-8835)
-            }
+            await doConnect(
+              chat.chatContext.currentUserId!,
+              nickname: chat.chatContext.nickname,
+              accessToken: chat.chatContext.accessToken,
+              apiHost: chat.chatContext.apiHost,
+              wsHost: chat.chatContext.wsHost,
+              isDelayedConnecting: true,
+              shouldStart: canStart,
+            );
           }
         } else {
-          await _reconnect(byUser: byUser, generation: myGeneration);
+          await _reconnect(canStart: canStart);
         }
-      },
-    );
+      } catch (error) {
+        if (error is ConnectionCanceledException) return;
+        rethrow;
+      }
+    }
+    reconnectTimer = _scheduleSocketReconnect(delay, reconnectAction);
     return true;
   }
 
-  Future<void> _reconnect(
-      {bool byUser = false, required int generation}) async {
+  Future<void> _reconnect({required bool Function() canStart}) async {
+    final socket = _socketIdentity;
     // ===== Reconnect =====
-    // generation was claimed synchronously in doReconnect (before this Timer ran)
-    // and is re-checked right before the socket open below: a teardown or a newer
-    // attempt bumps it while we await the session key/params, and we must not then
-    // open a socket with torn-down credentials/host. (CLNP-8835)
     final sessionKey = await chat.sessionManager.getSessionKey();
+    if (!canStart() || !_isSocketStartCurrent(socket)) return;
     final params = {
       if (sessionKey == null) 'user_id': chat.chatContext.currentUserId,
       'SB-User-Agent': _sbUserAgentHeader,
@@ -733,39 +840,11 @@ class ConnectionManager {
     };
     params.addAll(await _getWebSocketParams(
         userId: chat.chatContext.currentUser?.userId ?? ''));
+    if (!canStart() || !_isSocketStartCurrent(socket)) return;
 
     final url =
         '${chat.chatContext.wsHost}/?${Uri(queryParameters: params).query}';
 
-    // Test seam: lets the auto-reconnect-defer test flip isBackground right
-    // before the background re-check below. (CLNP-8835)
-    if (reconnectSocketGateForTest != null) {
-      reconnectSocketGateReachedForTest?.complete();
-      await reconnectSocketGateForTest!.future;
-    }
-
-    // Auto reconnect only: if the app was backgrounded/hidden while we awaited the
-    // session key/params, don't open a socket into a suspended/throttled app (the
-    // ping_pong churn this ticket removes). Stay paused in ReconnectingState; the
-    // resume path (enterForeground -> doReconnect) continues this attempt (as a
-    // plain reconnect, since _resumeReconnectAsDelayed was set false at the top of
-    // this doReconnect). Explicit reconnect() (byUser) always proceeds. (CLNP-8835)
-    if (!byUser && chat.isBackground) {
-      sbLog.i(StackTrace.current,
-          'auto reconnect reached socket-open while backgrounded; defer to foreground');
-      return;
-    }
-
-    // Superseded during setup? A newer connect/reconnect was accepted, or a
-    // teardown ran (doDisconnect bumps the generation) — don't open a socket with
-    // torn-down credentials/host. Applies even to byUser: after a logout, an
-    // in-flight reconnect must not reconnect. (CLNP-8835)
-    if (generation != _connectGeneration) {
-      sbLog.i(StackTrace.current, 'reconnect superseded during setup; abort');
-      return;
-    }
-
-    lastAutoConnectDelayedForTest = false;
     runZonedGuarded(() {
       sbLog.d(StackTrace.current, 'webSocketClient?.connect()');
 
@@ -774,8 +853,7 @@ class ConnectionManager {
         chat.chatContext.reconnectTask?.url = url;
       }
 
-      webSocketClient.connect(
-        url: url,
+      _connectSocket(url,
         accessToken: chat.chatContext.accessToken,
         sessionKey: sessionKey,
         reconnect: true,
@@ -784,7 +862,9 @@ class ConnectionManager {
       reconnectTimer?.cancel();
       reconnectTimer = null;
     }, (e, s) {
+      if (!isCallbackCurrent(socket) || !_isAttemptCurrent) return;
       sbLog.e(StackTrace.current, 'e: $e');
+      _failAttempt(e);
 
       if (e is SendbirdException) {
         chat.statManager.endWsConnectStat(
@@ -808,131 +888,6 @@ class ConnectionManager {
         );
       }
     });
-  }
-
-//------------------------------//
-// WebSocket Event Listener
-//------------------------------//
-  void _onWebSocketConnected() {
-    // Nothing to do here.
-  }
-
-  void _onWebSocketClosed({int? unexpectedCloseCode}) async {
-    chat.commandManager.clearCompleterMap();
-    // The dedup cache is per-connection session state; drop it the moment the
-    // socket closes — before the 1s reconnect-if-needed delay — so a request
-    // issued during that gap can't reuse a previous session's result.
-    chat.apiClient.clearRequestDedup();
-
-    // Only a server/transport-initiated close carries a meaningful code: a local
-    // close() always passes 1000 and already records its own semantic cause
-    // (background/network/explicit/...). Record it span-guarded so it's dropped
-    // if a semantic cause already closed this connection span. (CLNP-8835)
-    if (unexpectedCloseCode != null) {
-      chat.statManager.appendWsDisconnectStat(
-        success: true,
-        errorCode: SendbirdError.webSocketConnectionClosed,
-        errorDescription: "cause=$unexpectedCloseCode",
-      );
-    }
-
-    // On iOS, when connection is automatically disconnected after 1 hour in idle state,
-    // attempt reconnection if still in connected state after 1 second
-    if (isConnected() && !webSocketClient.isConnected()) {
-      if (_reconnectIfNeededTimer != null) {
-        _reconnectIfNeededTimer!.cancel();
-      }
-      _reconnectIfNeededTimer = Timer(const Duration(seconds: 1), () async {
-        if (isConnected() && !webSocketClient.isConnected()) {
-          sbLog.d(StackTrace.current, '_reconnectIfNeeded()');
-          await _reconnectIfNeeded();
-        }
-      });
-    }
-  }
-
-  Future<void> _onWebSocketData(dynamic data) async {
-    if (data == null) return;
-
-    String commandString;
-    if (data.runtimeType == String) {
-      commandString = (data as String);
-    } else {
-      commandString =
-          const Utf8Decoder(allowMalformed: true).convert(data as List<int>);
-    }
-
-    if (commandString.isEmpty) return;
-    List<Command> commands = CommandManager.parseCommandsString(commandString);
-    if (commands.isEmpty) return;
-
-    runZonedGuarded(() async {
-      try {
-        for (final command in commands) {
-          await chat.commandManager.processCommand(command);
-        }
-      } catch (e) {
-        sbLog.e(StackTrace.current, 'e: $e');
-        rethrow;
-      }
-    }, (e, s) {
-      if (chat.chatContext.loginCompleter != null &&
-          !chat.chatContext.loginCompleter!.isCompleted) {
-        chat.chatContext.loginCompleter?.completeError(e);
-      }
-    });
-  }
-
-  Future<void> _onWebSocketError(Object e) async {
-    await _reconnectIfNeeded();
-  }
-
-  Future<void> _reconnectIfNeeded() async {
-    sbLog.d(StackTrace.current);
-    if (chat.chatContext.currentUser != null) {
-      // Don't reconnect while the app is backgrounded/hidden: reconnecting into a
-      // suspended/throttled app just churns (the socket dies again -> ping_pong ->
-      // retry). Disconnect and let the foreground/resume path reconnect
-      // (DisconnectedState.enterForeground -> doReconnect). Matches chat-js's
-      // "defer reconnect while hidden". (CLNP-8835)
-      if (chat.isBackground) {
-        sbLog.i(StackTrace.current,
-            'ws closed while backgrounded; defer reconnect until foreground');
-        // Only ConnectedState needs the fromEnterBackground re-check: its
-        // enterForeground() is a no-op, so a resume during the async teardown
-        // would otherwise be lost (the disconnect commits DisconnectedState after
-        // the resume already passed). Mirrors ConnectedState.enterBackground().
-        // Other states can reach here via _onWebSocketError, where their own
-        // disconnect() is load-bearing — e.g. DelayedConnectingState's non-logout
-        // disconnect is a no-op that preserves the server backoff timer; bypassing
-        // it would strand that timer and risk a duplicate reconnect. (CLNP-8835)
-        if (isConnected()) {
-          await doDisconnect(clear: false, fromEnterBackground: true);
-        } else {
-          // Non-connected states also reach here via _onWebSocketError. Those
-          // whose enterForeground() is a no-op (e.g. ConnectingState) have the
-          // same race — a resume during this async teardown is lost, leaving us
-          // Disconnected — so replay it after the teardown. DelayedConnectingState's
-          // non-logout disconnect is a no-op that keeps us non-Disconnected, so
-          // its backoff timer is untouched (isDisconnected() stays false).
-          // (CLNP-8835)
-          await disconnect(logout: false);
-          if (!chat.isBackground && isDisconnected()) {
-            await enterForeground();
-          }
-        }
-        return;
-      }
-
-      if (isReconnecting()) {
-        await Future.delayed(const Duration(
-            milliseconds: 1)); // [Timing issue] Because of endWsConnectStat()
-        await reconnect(reset: false);
-      } else {
-        await disconnect(logout: false);
-        await reconnect(reset: true);
-      }
-    }
   }
 
 //------------------------------//
@@ -971,7 +926,7 @@ class ConnectionManager {
   String get _sbSdkUserAgentHeader {
     const mainSdkInfo = 'chat/${Chat.platform}/$sdkVersion';
     final deviceOsPlatform = kIsWeb ? 'web' : Platform.operatingSystem;
-    final osVersion = kIsWeb ? '' : Platform.operatingSystemVersion;
+    final osVersion = _sanitizedOsVersion;
     // '2.19.0 (stable) (Mon Jan 23 11:29:09 2023 -0800) on "android_arm64"'
     final platformVersion = kIsWeb ? '' : Platform.version.split(' ').first;
 
@@ -993,9 +948,20 @@ class ConnectionManager {
       chat.chatContext.appId,
       chat.chatContext.appVersion ?? '',
       kIsWeb ? 'web' : Platform.operatingSystem,
-      kIsWeb ? '' : Platform.operatingSystemVersion,
+      _sanitizedOsVersion,
     ];
     return headers.join(',');
+  }
+
+  String get _sanitizedOsVersion {
+    if (kIsWeb) return '';
+    final version = Platform.operatingSystemVersion;
+    // macOS/Windows returns localized version string on non-English systems
+    // e.g. Korean macOS: "버전 26.0(빌드 25A354)" → invalid HTTP header value
+    if (Platform.isMacOS || Platform.isWindows) {
+      return version.replaceAll(RegExp(r'[^\x00-\x7F]'), '').trim();
+    }
+    return version;
   }
 
   Future<Map<String, String>> _getWebSocketParams({

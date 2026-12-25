@@ -55,6 +55,17 @@ class SendbirdChat {
 
   Chat get chat => _chat;
 
+  NetworkConnectionSnapshot get connectionSnapshot =>
+      _chat.connectionManager.connectionSnapshot;
+
+  ConnectionAttemptSnapshot getConnectionAttempt() =>
+      _chat.connectionManager.getConnectionAttempt();
+
+  Future<bool> advanceReconnect() => _chat.connectionManager.advanceReconnect();
+
+  Future<TransportRecoveryResult> recoverTransport({Duration? deadline}) =>
+      _chat.connectionManager.recoverTransport(deadline: deadline);
+
   /// Private constructor
   SendbirdChat._();
 
