@@ -850,7 +850,8 @@ class CommandManager {
 
       if (shouldCallDelivery) {
         final GroupChannel groupChannel =
-            await GroupChannel.getChannel(deliveryStatus.channelUrl);
+            await GroupChannel.getChannel(deliveryStatus.channelUrl,
+                chat: _chat);
         _chat.eventManager.notifyDeliveryStatusUpdated(groupChannel);
       }
     } catch (e) {
@@ -1024,6 +1025,7 @@ class CommandManager {
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
         final typingStatus = TypingStatus(
+          chat: _chat,
           channelType: ChannelType.group,
           channelUrl: event.channelUrl,
           user: user,
@@ -1159,7 +1161,8 @@ class CommandManager {
           }
         } else {
           final groupChannel =
-              await GroupChannel.getChannelFromCache(event.channelUrl);
+              await GroupChannel.getChannelFromCache(event.channelUrl,
+                  chat: _chat);
 
           if (groupChannel != null) {
             if (groupChannel.isSuper) {
@@ -1281,7 +1284,7 @@ class CommandManager {
   Future<void> _processChannelEnter(ChannelEvent event, bool entered) async {
     try {
       if (event.channelType == ChannelType.open) {
-        final channel = await OpenChannel.getChannel(event.channelUrl);
+        final channel = await OpenChannel.getChannel(event.channelUrl, chat: _chat);
         final user = event.user;
         if (user == null) throw MalformedDataException();
 
@@ -1551,7 +1554,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url']);
+      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat);
 
       final event = PollVoteEvent.fromJson(cmd.payload);
       _chat.eventManager.notifyPollVoted(channel, event);
@@ -1562,7 +1566,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url']);
+      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat);
 
       if (cmd.payload['poll']['status'] == 'removed') {
         _chat.eventManager

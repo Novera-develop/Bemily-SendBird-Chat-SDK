@@ -103,6 +103,8 @@ class Chat with WidgetsBindingObserver {
   // socket on hide, defer reconnect — on the VM. (CLNP-8835)
   bool isWeb = kIsWeb;
 
+  late Object sdkInstance = this;
+
   // isTest
   bool get isTest {
     return kIsWeb
@@ -149,7 +151,7 @@ class Chat with WidgetsBindingObserver {
     eventDispatcher = EventDispatcher(chat: this);
     collectionManager = CollectionManager(chat: this);
     dbManager = DBManager(chat: this);
-    deviceTokenManager = DeviceTokenManager();
+    deviceTokenManager = DeviceTokenManager(appId: appId);
     fileCacheManager = FileCacheManager(chat: this);
 
     _listenConnectivityChangedEvent();
@@ -309,7 +311,7 @@ class Chat with WidgetsBindingObserver {
             results.contains(ConnectivityResult.vpn) ||
             results.contains(ConnectivityResult.other)) {
           if (chatContext.isChatConnected) {
-            if (SendbirdChat.currentUser != null ||
+            if (currentUser != null ||
                 chatContext.currentUserId != null) {
               if (isBackground) {
                 // Network returned while backgrounded/hidden — don't reconnect
@@ -323,7 +325,7 @@ class Chat with WidgetsBindingObserver {
               }
             }
           } else if (chatContext.isFeedAuthenticated) {
-            if (SendbirdChat.currentUser != null) {
+            if (currentUser != null) {
               sbLog.d(StackTrace.current, 'refreshNotificationCollections()');
               collectionManager.refreshNotificationCollections();
             }
@@ -360,6 +362,8 @@ class Chat with WidgetsBindingObserver {
     sbLog.i(StackTrace.current);
     return chatContext.options;
   }
+
+  int get maxInt => kIsWeb ? 9007199254740991 : double.maxFinite.toInt();
 
   void setAppVersion(String version) {
     sbLog.i(StackTrace.current, 'version: $version');

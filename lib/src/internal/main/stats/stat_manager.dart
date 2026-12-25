@@ -144,8 +144,8 @@ class StatManager {
 
   StatManager({required Chat chat})
       : _chat = chat,
-        defaultStatPrefs = DefaultStatPrefs(),
-        dailyRecordStatPrefs = DailyRecordStatPrefs();
+        defaultStatPrefs = DefaultStatPrefs(appId: chat.chatContext.appId),
+        dailyRecordStatPrefs = DailyRecordStatPrefs(appId: chat.chatContext.appId);
 
   //+ Public
   Future<bool> appendStat({
@@ -244,12 +244,14 @@ class StatManager {
             await defaultStatPrefs.appendStat(stat);
           });
 
+          final logPrefix = '[StatTest][Append] state: $state'
+              ' pendingDefaultStats: ${pendingDefaultStats.length},'
+              ' cachedDefaultStats: ${cachedDefaultStats.length},';
+          final statCount = await defaultStatPrefs.statCount;
           sbLog.d(
               StackTrace.current,
-              '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},'
-              ' defaultStatPrefs: ${await defaultStatPrefs.statCount},'
+              () => '$logPrefix'
+              ' defaultStatPrefs: $statCount,'
               ' stat: \n${jsonEncoder.convert(stat.toJson())}');
 
           result = true;
@@ -277,12 +279,14 @@ class StatManager {
             await defaultStatPrefs.appendStat(stat);
           });
 
+          final logPrefix = '[StatTest][Append] state: $state'
+              ' pendingDefaultStats: ${pendingDefaultStats.length},'
+              ' cachedDefaultStats: ${cachedDefaultStats.length},';
+          final statCount = await defaultStatPrefs.statCount;
           sbLog.d(
               StackTrace.current,
-              '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},'
-              ' defaultStatPrefs: ${await defaultStatPrefs.statCount},'
+              () => '$logPrefix'
+              ' defaultStatPrefs: $statCount,'
               ' stat: \n${jsonEncoder.convert(stat.toJson())}');
 
           await _checkToSendStats(stat);

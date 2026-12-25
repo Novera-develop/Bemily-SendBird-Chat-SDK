@@ -571,7 +571,7 @@ class ConnectionManager {
         //- [DBManager]
 
         await chat.deviceTokenManager.cleanUp();
-        await MessageRetentionManager().clearConfigTs();
+        await MessageRetentionManager().clearConfigTs(chat.chatContext.appId);
       }
     } else {
       await chat.eventDispatcher.onDisconnected();
@@ -1004,7 +1004,7 @@ class ConnectionManager {
     final appId = chat.chatContext.appId;
     final appVersion = chat.chatContext.appVersion;
 
-    int configTs = await MessageRetentionManager().getConfigTs() ?? 0;
+    int configTs = await MessageRetentionManager().getConfigTs(appId) ?? 0;
     String? uikitVersion = chat.extensions[Chat.extensionKeyUiKit];
 
     return {

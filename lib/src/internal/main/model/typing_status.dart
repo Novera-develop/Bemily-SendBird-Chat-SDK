@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:sendbird_chat_sdk/sendbird_chat_sdk.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_cache/cache_service.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 
@@ -10,6 +11,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart'
 class TypingStatus implements Cacheable {
   final int _typingTimeSec = 10;
 
+  final Chat chat;
   ChannelType channelType;
   String channelUrl;
   User user;
@@ -20,6 +22,7 @@ class TypingStatus implements Cacheable {
   bool dirty = false;
 
   TypingStatus({
+    required this.chat,
     required this.channelType,
     required this.channelUrl,
     required this.user,
@@ -47,13 +50,14 @@ class TypingStatus implements Cacheable {
     typingTimer = Timer(Duration(seconds: _typingTimeSec), () async {
       try {
         final typingStatus = TypingStatus(
+          chat: chat,
           channelType: ChannelType.group,
           channelUrl: channelUrl,
           user: user,
           timestamp: DateTime.now().millisecondsSinceEpoch,
         );
 
-        final channel = await GroupChannel.getChannel(channelUrl);
+        final channel = await GroupChannel.getChannel(channelUrl, chat: chat);
         typingStatus.removeFromCache(channel.chat);
 
         channel.chat.eventManager.notifyChannelTypingStatusUpdated(channel);

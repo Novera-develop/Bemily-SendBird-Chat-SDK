@@ -40,9 +40,9 @@ import 'package:universal_io/io.dart';
 
 class DBManager {
   final int _dbVersion = 3;
-  final String _dbName = 'sendbird_chat';
+  late final String _dbName;
   final int _maxDBFileSize = 256; // MB
-  final String _dbVersionKey = 'com.sendbird.chat.db_version';
+  late final String _dbVersionKey;
 
   late final Isar _isar;
   bool _isInitialized = false;
@@ -57,7 +57,12 @@ class DBManager {
   late final DB _db;
   late final Directory _dbDir;
 
-  DBManager({required Chat chat}) : _chat = chat;
+  DBManager({required Chat chat}) : _chat = chat {
+    // Use appId to support multi-instance
+    final appId = chat.chatContext.appId;
+    _dbName = 'sendbird_chat_$appId';
+    _dbVersionKey = 'com.sendbird.chat.db_version_$appId';
+  }
 
   bool isInitialized() {
     return _isInitialized;
@@ -618,7 +623,8 @@ class DBManager {
     List<String> filePathList,
   ) async {
     if (isEnabled()) {
-      final channels = await getGroupChannels(query: GroupChannelListQuery());
+      final channels = await getGroupChannels(
+          query: GroupChannelListQuery(chat: _chat));
       for (final channel in channels) {
         final failedMessages = await getFailedMessages(
           channelType: ChannelType.group,
@@ -982,7 +988,7 @@ class DBManager {
       event: isCacheHit ? LocalCacheEvent.cacheHit : LocalCacheEvent.cacheMiss,
       maxDbSize: _maxDBFileSize,
       messageInitPolicy: 'cache_and_replace_by_api',
-      useLocalCache: SendbirdChat.getOptions().useCollectionCaching,
+      useLocalCache: _chat.getOptions().useCollectionCaching,
       collectionId: collection.collectionId,
     );
 
@@ -1025,6 +1031,7 @@ class DBManager {
     SendbirdStatistics.appendStat(
       type: SendbirdStatistics.featureLocalCacheEventType,
       data: data,
+      chat: _chat,
     );
   }
 
@@ -1053,6 +1060,7 @@ class DBManager {
     SendbirdStatistics.appendStat(
       type: SendbirdStatistics.featureLocalCacheType,
       data: data,
+      chat: _chat,
     );
   }
 }
