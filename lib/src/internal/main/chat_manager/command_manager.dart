@@ -187,7 +187,7 @@ class CommandManager {
   Future<void> processCommand(Command cmd) async {
     if (cmd.payload['cmd'] == null || cmd.payload['cmd'] != 'PONG') {
       sbLog.d(StackTrace.current,
-          '\n-[cmd] ${cmd.cmd}\n-[payload] ${jsonEncoder.convert(cmd.payload)}');
+          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${jsonEncoder.convert(cmd.payload)}');
     }
 
     processUnreadMessageCountPayload(cmd.payload['unread_cnt']);
@@ -264,7 +264,7 @@ class CommandManager {
       await _processPollUpdated(cmd);
     } else {
       if (cmd.cmd != 'PONG') {
-        sbLog.i(StackTrace.current, 'Pass command: ${cmd.cmd}');
+        sbLog.i(StackTrace.current, () => 'Pass command: ${cmd.cmd}');
       }
     }
   }
@@ -311,7 +311,7 @@ class CommandManager {
   Future<void> _processLogin(Command cmd) async {
     if (_chat.connectionManager.isConnecting() &&
         _chat.chatContext.loginCompleter == null) {
-      sbLog.d(StackTrace.current, '(isConnecting() && loginCompleter == null)');
+      sbLog.d(StackTrace.current, () => '(isConnecting() && loginCompleter == null)');
       return;
     }
 
@@ -479,7 +479,7 @@ class CommandManager {
         await openChannel.enter().then((value) {
           sbLog.i(
             StackTrace.current,
-            'openChannel enter() => OK (name: ${openChannel.name})',
+            () => 'openChannel enter() => OK (name: ${openChannel.name})',
           );
         }).catchError((e) {
           sbLog.e(
@@ -491,7 +491,7 @@ class CommandManager {
           _chat.chatContext.enteredOpenChannelUrls.remove(openChannelUrl);
           sbLog.i(
             StackTrace.current,
-            '[remove()] enteredOpenChannels: ${_chat.chatContext.enteredOpenChannelUrls.length}',
+            () => '[remove()] enteredOpenChannels: ${_chat.chatContext.enteredOpenChannelUrls.length}',
           );
         });
       }

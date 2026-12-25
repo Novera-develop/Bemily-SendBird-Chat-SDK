@@ -33,7 +33,7 @@ class MessageRetentionManager {
       do {
         if (lastConfigTs != null && token == null) {
           sbLog.d(StackTrace.current,
-              '[lastConfigTs] ${DateTime.fromMillisecondsSinceEpoch(lastConfigTs).toString()}');
+              () => '[lastConfigTs] ${DateTime.fromMillisecondsSinceEpoch(lastConfigTs).toString()}');
         }
 
         settings = await _getApplicationSettings(
@@ -87,7 +87,7 @@ class MessageRetentionManager {
       sbLog.e(StackTrace.current, e.toString());
     }
 
-    sbLog.i(StackTrace.current, 'Ended');
+    sbLog.i(StackTrace.current, () => 'Ended');
   }
 
   Future<void> syncGroupChannelMessages(
@@ -142,7 +142,7 @@ class MessageRetentionManager {
     String? token,
     int? limit,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current, () => 'token: $token');
 
     final settings = await chat.apiClient
         .send<ApplicationSettings>(ApplicationSettingsGetRequest(

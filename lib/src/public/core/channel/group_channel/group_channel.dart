@@ -410,7 +410,7 @@ class GroupChannel extends BaseChannel {
     GroupChannelUpdateParams params, {
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, 'params.name: ${params.name}');
+    sbLog.i(StackTrace.current, () => 'params.name: ${params.name}');
 
     return await chat.apiClient.send<GroupChannel>(GroupChannelUpdateRequest(
       chat,
@@ -482,7 +482,7 @@ class GroupChannel extends BaseChannel {
       if (channel.messageOffsetTimestamp == null ||
           channel.messageOffsetTimestamp! < messageOffsetTimestamp!) {
         sbLog.d(StackTrace.current,
-            'Can not update regarding messageOffsetTimestamp in channel.');
+            () => 'Can not update regarding messageOffsetTimestamp in channel.');
         return false;
       }
     }

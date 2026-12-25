@@ -164,7 +164,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
 
     http.Response res = await _send(HttpMethod.get, uri, headers: allHeaders);
     if (await _checkSessionKeyExpired(res)) {
@@ -189,7 +189,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
@@ -214,7 +214,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
@@ -239,7 +239,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
@@ -327,7 +327,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[method] $method\n-[headers] ${jsonEncoder.convert(request.headers)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[method] $method\n-[headers] ${jsonEncoder.convert(request.headers)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     String? reqId = body?['request_id'];
     http.Response res;
@@ -348,7 +348,7 @@ class HttpClient {
           progressHandler: progressHandler,
         );
 
-        sbLog.d(StackTrace.current, 'Retry');
+        sbLog.d(StackTrace.current, () => 'Retry');
         if (reqId != null) {
           uploadingMultipartRequests[reqId] = retryRequest;
         }
