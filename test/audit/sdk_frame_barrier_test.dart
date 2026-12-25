@@ -179,8 +179,8 @@ void main() {
         })]);
         expect(nick.handler.deliveryChannels.length, A.one);
         final deliveredChannel = nick.handler.deliveryChannels.single;
-        expect(identical(deliveredChannel.chat, original.chat), isTrue);
-        expect(identical(deliveredChannel.chat, nick.chat), isFalse);
+        expect(identical(deliveredChannel.chat, original.chat), isFalse);
+        expect(identical(deliveredChannel.chat, nick.chat), isTrue);
         expect(original.handler.deliveryChannels, isEmpty);
         expect(nick.chat.channelCache.find<DeliveryStatus>(channelKey: A.room)!
             .updatedDeliveryStatus[A.peer], A.one);
