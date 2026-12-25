@@ -556,17 +556,17 @@ extension MessageCollectionManager on CollectionManager {
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
-      if (updatedChannels != null) {
-        for (final channel in updatedChannels) {
-          if (channel is GroupChannel) {
-            await _chat.dbManager.upsertGroupChannels([channel]);
-          } else if (channel is FeedChannel) {
-            await _chat.dbManager.upsertFeedChannels([channel]);
+      if (!_isTransientChannelEvent(eventSource)) {
+        if (updatedChannels != null) {
+          for (final channel in updatedChannels) {
+            if (channel is FeedChannel) {
+              await _chat.dbManager.upsertFeedChannels([channel]);
+            }
           }
         }
-      }
-      if (deletedChannelUrls != null) {
-        await _chat.dbManager.deleteGroupChannels(deletedChannelUrls);
+        if (deletedChannelUrls != null) {
+          await _chat.dbManager.deleteGroupChannels(deletedChannelUrls);
+        }
       }
     }
     //- [DBManager]

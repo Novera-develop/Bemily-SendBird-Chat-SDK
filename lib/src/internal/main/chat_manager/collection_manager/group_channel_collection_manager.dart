@@ -221,10 +221,6 @@ extension GroupChannelCollectionManager on CollectionManager {
           }
         }
       }
-      if (updatedChannels != null) {
-        // Not used
-        await _chat.dbManager.upsertGroupChannels(updatedChannels);
-      }
     }
     //- [DBManager]
 
