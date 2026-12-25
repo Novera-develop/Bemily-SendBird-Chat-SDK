@@ -119,6 +119,9 @@ class SendbirdChat {
     bool result = true;
 
     // Chat 객체를 appId와 함께 생성
+    if (_initialized) {
+      await _chat.collectionManager.resetReadCheckpoints(dispose: true);
+    }
     _chat = Chat(appId: appId, options: options ?? SendbirdChatOptions());
     _chat.sdkInstance = this;
     _initialized = true;

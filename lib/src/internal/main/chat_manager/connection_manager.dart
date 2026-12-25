@@ -636,7 +636,8 @@ class ConnectionManager {
       // The connected span ends here without a disconnect stat; close it so it
       // can't be consumed by the next connection's socket close. (CLNP-8835)
       chat.statManager.closeWsSpan();
-
+      await chat.collectionManager.resetReadCheckpoints();
+      if (supersededBackgroundClose()) return;
       chat.messageQueueMap.forEach((key, q) => q.cleanUp());
       chat.messageQueueMap.clear();
       // chat.uploads.forEach((key, value) => _api.cancelUploadingFile(key));

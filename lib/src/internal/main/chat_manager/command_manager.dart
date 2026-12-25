@@ -459,7 +459,9 @@ class CommandManager {
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
-      await _chat.dbManager.setLoginInfo(_chat.chatContext, event.user);
+      await _chat.dbManager.setLoginInfo(_chat.chatContext, event.user,
+          shouldPersist: isCurrent);
+      if (!isCurrent()) return;
     }
     //- [DBManager]
 
@@ -1115,6 +1117,9 @@ class CommandManager {
   Future<void> _processSystemEvent(Command cmd) async {
     final event = ChannelEvent.fromJsonWithChat(_chat, cmd.payload);
 
+    sbLog.d(StackTrace.current,
+        () => '[SYEV] cat: ${cmd.payload['cat']}, category: ${event.category}, channelUrl: ${event.channelUrl}');
+
     switch (event.category) {
       case ChannelEventCategory.typingStart:
         await _processTyping(event, true);
@@ -1178,6 +1183,9 @@ class CommandManager {
         break;
       case ChannelEventCategory.updateOperators:
         await _processChannelOperators(event);
+        break;
+      case ChannelEventCategory.memberInfoUpdated:
+        await _processMemberInfoUpdated(event);
         break;
       case ChannelEventCategory.pinnedMessage:
         await _processChannelPinnedMessage(event);
@@ -1605,6 +1613,59 @@ class CommandManager {
       }
 
       _chat.eventManager.notifyOperatorUpdated(channel);
+    } catch (e) {
+      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+    }
+  }
+
+  Future<void> _processMemberInfoUpdated(ChannelEvent event) async {
+    try {
+      sbLog.e(StackTrace.current,
+          'channelUrl: ${event.channelUrl}, data: ${event.data}');
+
+      // Parse updated users from event data
+      final List<User> updatedUsers = [];
+
+      if (event.data['users'] != null) {
+        final usersList = event.data['users'] as List;
+        for (final userData in usersList) {
+          updatedUsers.add(User.fromJsonWithChat(
+              _chat, Map<String, dynamic>.from(userData)));
+        }
+      } else if (event.data['user_id'] != null) {
+        updatedUsers.add(User.fromJsonWithChat(_chat, event.data));
+      }
+
+      if (updatedUsers.isEmpty) {
+        sbLog.e(StackTrace.current,
+            'No updated users found in event data: ${event.data}');
+        return;
+      }
+
+      sbLog.e(StackTrace.current,
+          '_processMemberInfoUpdated: ${updatedUsers.length}');
+      // Use cached channel directly to keep the same object reference
+      // as the one in GroupChannelCollection.channelList
+      GroupChannel? groupChannel =
+          _chat.channelCache.find<GroupChannel>(channelKey: event.channelUrl);
+
+      if (groupChannel == null) {
+        final channel = await BaseChannel.getBaseChannel(
+          event.channelType,
+          event.channelUrl,
+          chat: _chat,
+        );
+        groupChannel = _eitherGroupOrFeed(channel);
+      }
+
+      if (groupChannel != null) {
+        for (final updatedUser in updatedUsers) {
+          groupChannel.updateMember(updatedUser);
+        }
+
+        groupChannel.saveToCache(_chat);
+        _chat.eventManager.notifyChannelChanged(groupChannel);
+      }
     } catch (e) {
       sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
     }
