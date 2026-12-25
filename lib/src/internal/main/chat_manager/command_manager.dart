@@ -59,6 +59,25 @@ class CommandManager {
   final Map<String, Completer<int?>> messageOffsetTsCompleterMap = {};
   final Map<String, int> _dedupIdMap = {};
 
+  final Map<String, DispatchObserver> _dispatchObservers = {};
+
+  void addDispatchObserver(String id, DispatchObserver observer) {
+    _dispatchObservers[id] = observer;
+  }
+
+  void removeDispatchObserver(String id) => _dispatchObservers.remove(id);
+
+  void _notifyDispatched(String? requestId, List<DispatchObserver> observers) {
+    if (requestId == null) return;
+    for (final observer in observers) {
+      try {
+        observer(requestId, SendStage.afterWrite);
+      } catch (error, stack) {
+        sbLog.e(stack, error.toString());
+      }
+    }
+  }
+
   int? logiTs;
 
   final Chat _chat;
@@ -94,7 +113,8 @@ class CommandManager {
           hasCallback, _chat.chatContext.accessToken));
     } catch (e) {
       sbLog.e(StackTrace.current, 'e: $e');
-      throw WebSocketFailedException(message: e.toString());
+      throw WebSocketFailedException(message: e.toString(),
+          sendStage: e is SendbirdException ? e.sendStage : null);
     }
   }
 
@@ -162,44 +182,87 @@ class CommandManager {
   }
 
   Future<Command?> sendCommand(Command cmd) async {
-    if (_chat.chatContext.currentUser == null) {
-      // NOTE: some test cases execute async socket data
-      throw ConnectionRequiredException();
-    }
+    var stage = SendStage.beforeWrite;
+    try {
+      if (_chat.chatContext.currentUser == null ||
+          !_chat.connectionManager.webSocketClient.isConnected()) {
+        throw ConnectionRequiredException();
+      }
+      sbLog.d(StackTrace.current,
+          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${cmd.payload}');
+      final encoded = cmd.encode();
+      final observers = List<DispatchObserver>.of(_dispatchObservers.values);
+      void write() {
+        stage = SendStage.afterWrite;
+        _chat.connectionManager.webSocketClient.send(encoded);
+        _notifyDispatched(cmd.requestId, observers);
+      }
+      final reqId = cmd.requestId;
+      if (cmd.isAckRequired && reqId != null) {
+        final completer = Completer<Command>();
+        _completerMap[reqId] = completer;
+        write();
+        if (completer.isCompleted) return await completer.future;
 
-    sbLog.d(
-        StackTrace.current, '\n-[cmd] ${cmd.cmd}\n-[payload] ${cmd.payload}');
+        final timer = Timer(
+            Duration(seconds: _chat.chatContext.options.webSocketTimeout), () {
+          _ackTimerMap.remove(reqId);
+          _deadWsTimerMap.remove(reqId)?.cancel();
+          final c = _completerMap.remove(reqId);
+          if (c != null && !c.isCompleted) {
+            c.completeError(AckTimeoutException());
+          }
+          // Dead WS check is handled by _deadWsTimerMap (already fired or cancelled).
+        });
 
-    runZonedGuarded(() {
-      _chat.connectionManager.webSocketClient.send(cmd.encode());
-    }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
-      _ackTimerMap.remove(cmd.requestId)?.cancel();
+        _ackTimerMap[reqId] = timer;
 
-      if (e is SendbirdException) {
-        throw e;
+        // Start a faster dead-WS detection timer (shorter than webSocketTimeout).
+        // If no ACK returns within _deadWsDetectionSeconds, the WS connection is
+        // likely silently dead (e.g., on a dying network interface after handoff).
+        // Force-close the WS so reconnect happens quickly, then startAutoResend()
+        // re-sends the message on the new connection.
+        if (_chat.chatContext.options.webSocketTimeout > _deadWsDetectionSeconds) {
+          final deadWsTimer =
+              Timer(const Duration(seconds: _deadWsDetectionSeconds), () {
+            _deadWsTimerMap.remove(reqId);
+            if (_completerMap.containsKey(reqId) &&
+                _chat.connectionManager.webSocketClient.isConnected()) {
+              _ackTimerMap.remove(reqId)?.cancel();
+              final completer = _completerMap.remove(reqId);
+              if (completer != null && !completer.isCompleted) {
+                completer.completeError(WebSocketFailedException(
+                    sendStage: SendStage.afterWrite));
+              }
+              sbLog.w(StackTrace.current,
+                  () => 'No ACK after ${_deadWsDetectionSeconds}s — WS may be dead, forcing close to trigger reconnect');
+              _chat.connectionManager.webSocketClient
+                  .close(reason: 'DeadWsDetection - no ACK in ${_deadWsDetectionSeconds}s');
+            }
+          });
+          _deadWsTimerMap[reqId] = deadWsTimer;
+        }
+        if (cmd.isRead) {
+          _readMap[reqId] = DateTime.now().millisecondsSinceEpoch;
+        }
+
+        return await completer.future;
       } else {
-        throw SendbirdException(message: e.toString());
+        write();
+        return null;
       }
-    });
-
-    final reqId = cmd.requestId;
-    if (cmd.isAckRequired && reqId != null) {
-      final timer = Timer(
-          Duration(seconds: _chat.chatContext.options.webSocketTimeout), () {
-        throw AckTimeoutException();
-      });
-
-      _ackTimerMap[reqId] = timer;
-      if (cmd.isRead) {
-        _readMap[reqId] = DateTime.now().millisecondsSinceEpoch;
+    } catch (error, stack) {
+      _ackTimerMap.remove(cmd.requestId)?.cancel();
+      _deadWsTimerMap.remove(cmd.requestId)?.cancel();
+      _completerMap.remove(cmd.requestId);
+      final exception = error is SendbirdException
+          ? error : SendbirdException(message: error.toString());
+      if (stage == SendStage.beforeWrite) {
+        exception.sendStage = stage;
+      } else {
+        exception.sendStage ??= stage;
       }
-
-      final completer = Completer<Command>();
-      _completerMap[reqId] = completer;
-      return completer.future;
-    } else {
-      return null;
+      Error.throwWithStackTrace(exception, stack);
     }
   }
 
@@ -220,6 +283,7 @@ class CommandManager {
           final ts = _readMap[reqId];
           if (ackTs == null || ts == null || ts <= ackTs) {
             _ackTimerMap.remove(reqId)?.cancel();
+            _deadWsTimerMap.remove(reqId)?.cancel();
             removedReadReqIdList.add(reqId);
           }
         }
@@ -229,6 +293,7 @@ class CommandManager {
         }
       } else {
         _ackTimerMap.remove(cmd.requestId)?.cancel();
+        _deadWsTimerMap.remove(cmd.requestId)?.cancel();
       }
 
       final completer = _completerMap.remove(cmd.requestId);
@@ -640,7 +705,7 @@ class CommandManager {
         if (messageOffsetTs != null) {
           if (message.createdAt < messageOffsetTs) {
             sbLog.d(StackTrace.current,
-                'A received message before messageOffsetTimestamp is ignored.');
+                () => 'A received message before messageOffsetTimestamp is ignored.');
             return; // Check
           }
         }
@@ -680,10 +745,16 @@ class CommandManager {
             _chat.currentUser?.userId != event.sender?.userId) {
           final messageId = message.getMessageId();
           if (messageId is int) {
+            // Use catchError to prevent MACK failures from propagating to the
+            // zone error handler, which would abort an active loginCompleter
+            // and cause all message operations to become unresponsive.
             sendCommand(Command.buildMessageMACK(
               message.channelUrl,
               messageId,
-            ));
+            )).catchError((e) {
+              sbLog.w(StackTrace.current, () => 'MACK send failed (ignored): $e');
+              return null;
+            });
           }
         }
       }

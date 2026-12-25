@@ -66,6 +66,12 @@ class SendbirdChat {
   Future<TransportRecoveryResult> recoverTransport({Duration? deadline}) =>
       _chat.connectionManager.recoverTransport(deadline: deadline);
 
+  void addDispatchObserver(String id, DispatchObserver observer) =>
+      _chat.commandManager.addDispatchObserver(id, observer);
+
+  void removeDispatchObserver(String id) =>
+      _chat.commandManager.removeDispatchObserver(id);
+
   /// Private constructor
   SendbirdChat._();
 

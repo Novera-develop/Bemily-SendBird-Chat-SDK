@@ -68,14 +68,16 @@ extension BaseChannelMessage on BaseChannel {
     sbLog.i(StackTrace.current, 'message: ${params.message}');
     checkUnsupportedAction();
 
-    if (params.message.isEmpty) {
+    if (params.message.isEmpty || params.requestId?.isEmpty == true) {
       throw InvalidParameterException();
     }
 
+    final reservedRequestId = params.requestId;
+    params.requestId = null;
     final cmd = Command.buildUserMessage(
       channelUrl,
       params,
-      const Uuid().v4(),
+      reservedRequestId ?? const Uuid().v4(),
     );
 
     final pendingUserMessage =
@@ -323,6 +325,11 @@ extension BaseChannelMessage on BaseChannel {
     }
 
     bool isCanceled = false;
+    // Prevents double-invocation of handler/events when upload times out:
+    // timeout callback fires handler first, then the thrown exception propagates
+    // through AsyncQueue → Zone error handler → runZonedGuarded, which would
+    // otherwise call handler and sendEventsToMessageCollection a second time.
+    bool isHandled = false;
     runZonedGuarded(() async {
       final queue = chat.getMessageQueue(channelUrl);
       final task = AsyncSimpleTask(
@@ -340,6 +347,7 @@ extension BaseChannelMessage on BaseChannel {
                 .timeout(
               Duration(seconds: chat.chatContext.options.fileTransferTimeout),
               onTimeout: () {
+                isHandled = true;
                 pendingFileMessage
                   ..sendingStatus = SendingStatus.failed
                   ..messageId =
@@ -381,7 +389,13 @@ extension BaseChannelMessage on BaseChannel {
 
           String? fileUrl = uploadResponse?.url;
           int? fileSize = uploadResponse?.fileSize;
-          if (fileUrl != null) params.fileInfo.fileUrl = fileUrl;
+          if (fileUrl != null) {
+            params.fileInfo.fileUrl = fileUrl;
+            // Clear binary data after upload so auto-resend uses the URL
+            // instead of re-uploading the file (important for large files like videos)
+            params.fileInfo.file = null;
+            params.fileInfo.fileBytes = null;
+          }
           if (fileSize != null) params.fileInfo.fileSize = fileSize;
 
           final cmd = Command.buildFileMessage(
@@ -517,6 +531,8 @@ extension BaseChannelMessage on BaseChannel {
     }, (e, s) {
       sbLog.e(StackTrace.current, 'e: $e');
       if (isCanceled) return;
+      // Timeout already handled: handler + events were fired in onTimeout.
+      if (isHandled) return;
 
       if (e is SendbirdException) {
         pendingFileMessage
