@@ -334,6 +334,7 @@ class Chat with WidgetsBindingObserver {
           results.contains(ConnectivityResult.wifi) ||
           results.contains(ConnectivityResult.ethernet) ||
           results.contains(ConnectivityResult.vpn) ||
+          results.contains(ConnectivityResult.satellite) ||
           results.contains(ConnectivityResult.other)) {
         if (chatContext.isChatConnected) {
           if (currentUser != null || chatContext.currentUserId != null) {
