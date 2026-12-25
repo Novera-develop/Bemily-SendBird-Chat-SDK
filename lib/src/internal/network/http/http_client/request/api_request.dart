@@ -20,6 +20,7 @@ abstract class ApiRequest {
   ProgressHandler? progressHandler;
   bool isMultipart = false;
   bool isAuthenticateFeed = false;
+  bool get refreshesSessionKey => false;
 
   /// When true, this request opts into in-flight deduplication (see
   /// [apiDedupKey] / RequestDeduplicator). Only set for idempotent GETs that

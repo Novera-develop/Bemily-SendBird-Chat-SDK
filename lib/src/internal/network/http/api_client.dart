@@ -1,6 +1,8 @@
 // Copyright (c) 2023 Sendbird, Inc. All rights reserved.
 
 import 'dart:async';
+import 'dart:io' as io;
+import 'package:http/http.dart' as http;
 
 import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager.dart';
@@ -28,12 +30,14 @@ class ApiClient {
     required ChatContext chatContext,
     required SessionManager sessionManager,
     StatManager? statManager,
+    http.Client? client,
   })  : _statManager = statManager,
         _requestDeduplicator = RequestDeduplicator(chatContext),
         _httpClient = HttpClient(
           chatContext: chatContext,
           sessionManager: sessionManager,
           statManager: statManager,
+          client: client,
         );
 
   void cleanUp() {
@@ -73,6 +77,8 @@ class ApiClient {
       queryParams: request.queryParams,
     );
 
+    final allowRefresh = !request.refreshesSessionKey;
+
     try {
       // inject current user id if field is empty when only needs
       // need to clarify the condition
@@ -90,6 +96,7 @@ class ApiClient {
             uri: uri,
             queryParams: request.queryParams,
             headers: request.headers,
+            allowSessionKeyRefresh: allowRefresh,
           );
           break;
 
@@ -101,6 +108,7 @@ class ApiClient {
               body: request.body,
               headers: request.headers,
               isAuthenticateFeed: request.isAuthenticateFeed,
+              allowSessionKeyRefresh: allowRefresh,
             );
           } else {
             json = await _httpClient.requestMultipart(
@@ -121,6 +129,7 @@ class ApiClient {
               queryParams: request.queryParams,
               body: request.body,
               headers: request.headers,
+              allowSessionKeyRefresh: allowRefresh,
             );
           } else {
             json = await _httpClient.requestMultipart(
@@ -140,6 +149,7 @@ class ApiClient {
             queryParams: request.queryParams,
             body: request.body,
             headers: request.headers,
+            allowSessionKeyRefresh: allowRefresh,
           );
           break;
       }
@@ -169,7 +179,9 @@ class ApiClient {
       } else {
         final exception = e is TimeoutException
             ? NetworkErrorException(message: e.toString())
-            : RequestFailedException(message: e.toString());
+            : RequestFailedException(message: e.toString(),
+                isTransientTransport: e is io.SocketException || e is io.HttpException ||
+                    e is http.ClientException);
 
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),

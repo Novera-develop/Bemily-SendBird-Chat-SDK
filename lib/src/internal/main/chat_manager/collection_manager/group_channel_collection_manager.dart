@@ -23,6 +23,9 @@ extension GroupChannelCollectionManager on CollectionManager {
 // Clean up
 //------------------------------//
   void cleanUpGroupChannelCollections() {
+    for (final channelUrl in _pendingReadCheckpoints.keys.toList()) {
+      _cancelReadCheckpoint(channelUrl);
+    }
     for (final channelCollection in groupChannelCollections) {
       channelCollection.cleanUp();
     }
@@ -57,14 +60,14 @@ extension GroupChannelCollectionManager on CollectionManager {
     do {
       if (token == null) {
         sbLog.d(StackTrace.current,
-            '[request by ts] ${DateTime.fromMillisecondsSinceEpoch(lastRequestTsForGroupChannelChangeLogs).toString()}');
+            () => '[request by ts] ${DateTime.fromMillisecondsSinceEpoch(lastRequestTsForGroupChannelChangeLogs).toString()}');
 
         changeLogs = await _chat.getMyGroupChannelChangeLogs(
           params,
           timestamp: lastRequestTsForGroupChannelChangeLogs,
         );
       } else {
-        sbLog.d(StackTrace.current, '[request by token] $token');
+        sbLog.d(StackTrace.current, () => '[request by token] $token');
 
         changeLogs = await _chat.getMyGroupChannelChangeLogs(
           params,
@@ -74,7 +77,7 @@ extension GroupChannelCollectionManager on CollectionManager {
 
       sbLog.d(
           StackTrace.current,
-          '[updated] ${changeLogs.updatedChannels.length}, '
+          () => '[updated] ${changeLogs.updatedChannels.length}, '
           '[deleted] ${changeLogs.deletedChannelUrls.length}, '
           '[next token]: ${changeLogs.token}');
 
@@ -116,11 +119,24 @@ extension GroupChannelCollectionManager on CollectionManager {
     List<String>? deletedChannelUrls,
     dynamic eventDetail,
   }) async {
-    sbLog.d(StackTrace.current, eventSource.toString());
+    sbLog.d(StackTrace.current, () => eventSource.toString());
 
     //+ [DBManager]
-    if (_chat.dbManager.isEnabled()) {
+    if (_chat.dbManager.isEnabled() &&
+        (eventSource == CollectionEventSource.eventUserMarkedRead ||
+            eventSource == CollectionEventSource.eventUserMarkedUnread) &&
+        !_isLocalReadCheckpoint(eventSource, eventDetail)) {
+      for (final channel in updatedChannels ?? <GroupChannel>[]) {
+        _queueReadCheckpoint(channel);
+      }
+    }
+    if (_chat.dbManager.isEnabled() &&
+        (!_isTransientChannelEvent(eventSource) ||
+            _isLocalReadCheckpoint(eventSource, eventDetail))) {
       if (deletedChannelUrls != null) {
+        for (final channelUrl in deletedChannelUrls) {
+          _cancelReadCheckpoint(channelUrl);
+        }
         await _chat.dbManager.deleteGroupChannels(deletedChannelUrls);
       }
       if (addedChannels != null) {
@@ -133,6 +149,9 @@ extension GroupChannelCollectionManager on CollectionManager {
         }
       }
       if (updatedChannels != null) {
+        for (final channel in updatedChannels) {
+          _cancelReadCheckpoint(channel.channelUrl);
+        }
         await _chat.dbManager.upsertGroupChannels(updatedChannels);
       }
     }
@@ -175,7 +194,7 @@ extension GroupChannelCollectionManager on CollectionManager {
     List<String>? deletedChannelUrls,
     dynamic eventDetail,
   }) async {
-    sbLog.d(StackTrace.current, eventSource.toString());
+    sbLog.d(StackTrace.current, () => eventSource.toString());
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
@@ -201,10 +220,6 @@ extension GroupChannelCollectionManager on CollectionManager {
             await _chat.dbManager.upsertGroupChannels(addedChannels);
           }
         }
-      }
-      if (updatedChannels != null) {
-        // Not used
-        await _chat.dbManager.upsertGroupChannels(updatedChannels);
       }
     }
     //- [DBManager]

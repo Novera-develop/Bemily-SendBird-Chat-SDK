@@ -14,23 +14,25 @@ class AutoResendManager {
   factory AutoResendManager() => _instance;
 
   static const int _delayForRateLimit = 200; // Check
-  bool _isAutoResending = false;
-  bool _stopAutoResending = false;
+  // Per chat instance.
+  final Set<int> _autoResendingChatIds = {};
+  final Set<int> _stoppingChatIds = {};
 
   void startAutoResend(Chat chat) async {
+    final chatId = chat.chatId;
     if (!chat.chatContext.options.useAutoResend) {
       sbLog.i(StackTrace.current, 'Returned because of useAutoResend == false');
       return;
     }
 
-    if (_isAutoResending) {
+    if (_autoResendingChatIds.contains(chatId)) {
       sbLog.i(
           StackTrace.current, 'Returned because of _isAutoResending == true');
       return;
     }
 
     sbLog.i(StackTrace.current, 'Started');
-    _isAutoResending = true;
+    _autoResendingChatIds.add(chatId);
 
     try {
       for (final collection in chat.collectionManager.baseMessageCollections) {
@@ -85,32 +87,32 @@ class AutoResendManager {
                 break;
               }
 
-              if (_stopAutoResending) break;
+              if (_stoppingChatIds.contains(chatId)) break;
 
               // Delay to avoid the rate limit
               await Future.delayed(
                   const Duration(milliseconds: _delayForRateLimit));
             }
 
-            if (_stopAutoResending) break;
+            if (_stoppingChatIds.contains(chatId)) break;
           }
         }
 
-        if (_stopAutoResending) break;
+        if (_stoppingChatIds.contains(chatId)) break;
       }
     } catch (e) {
       sbLog.e(StackTrace.current, e.toString());
     }
 
-    _stopAutoResending = false;
-    _isAutoResending = false;
+    _stoppingChatIds.remove(chatId);
+    _autoResendingChatIds.remove(chatId);
     sbLog.i(StackTrace.current, 'Stopped');
   }
 
-  void stopAutoResend() {
-    if (_isAutoResending) {
+  void stopAutoResend(Chat chat) {
+    if (_autoResendingChatIds.contains(chat.chatId)) {
       sbLog.i(StackTrace.current);
-      _stopAutoResending = true;
+      _stoppingChatIds.add(chat.chatId);
     }
   }
 }

@@ -2,18 +2,24 @@
 
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
 
+enum SendStage { beforeWrite, afterWrite, unknown }
+
+typedef DispatchObserver = void Function(String requestId, SendStage stage);
+
 /// SendbirdException
 class SendbirdException implements Exception {
   String? name;
   int? code;
   String? message;
   Map<String, dynamic>? data;
+  SendStage? sendStage;
 
   SendbirdException({
     this.name,
     this.code,
     this.message,
     this.data,
+    this.sendStage,
   });
 
   @override
@@ -35,16 +41,18 @@ class LoginTimeoutException extends SendbirdException {
 
 /// AckTimeoutException
 class AckTimeoutException extends SendbirdException {
-  AckTimeoutException()
+  AckTimeoutException({SendStage? sendStage = SendStage.afterWrite})
       : super(
+            sendStage: sendStage,
             name: (AckTimeoutException).toString(),
             code: SendbirdError.ackTimeout);
 }
 
 /// ConnectionRequiredException
 class ConnectionRequiredException extends SendbirdException {
-  ConnectionRequiredException()
+  ConnectionRequiredException({SendStage? sendStage = SendStage.beforeWrite})
       : super(
+            sendStage: sendStage,
             name: (ConnectionRequiredException).toString(),
             code: SendbirdError.connectionRequired);
 }
@@ -59,8 +67,9 @@ class ConnectionCanceledException extends SendbirdException {
 
 /// WebSocketFailedException
 class WebSocketFailedException extends SendbirdException {
-  WebSocketFailedException({int? code, String? message})
+  WebSocketFailedException({int? code, String? message, SendStage? sendStage})
       : super(
+            sendStage: sendStage,
             name: (WebSocketFailedException).toString(),
             code: code ?? SendbirdError.webSocketConnectionFailed,
             message: message);
@@ -68,7 +77,8 @@ class WebSocketFailedException extends SendbirdException {
 
 /// RequestFailedException
 class RequestFailedException extends SendbirdException {
-  RequestFailedException({int? code, String? message})
+  final bool isTransientTransport;
+  RequestFailedException({int? code, String? message, this.isTransientTransport = false})
       : super(
             name: (RequestFailedException).toString(),
             code: code ?? SendbirdError.requestFailed,
@@ -170,6 +180,26 @@ class UnauthorizedException extends SendbirdException {
             message: message);
 }
 
+/// RateLimitExceededException
+///
+/// HTTP 429 응답. `code` 는 서버 응답 본문의 code(있으면 500910),
+/// `httpStatusCode` 는 HTTP 상태, `retryAfter` 는 Retry-After 헤더 또는
+/// x-ratelimit-reset 값(초)에서 파싱한 대기 시간이다(없으면 null).
+class RateLimitExceededException extends SendbirdException {
+  final int httpStatusCode;
+  final Duration? retryAfter;
+
+  RateLimitExceededException({
+    String? message,
+    int? code,
+    this.httpStatusCode = 429,
+    this.retryAfter,
+  }) : super(
+            name: (RateLimitExceededException).toString(),
+            code: code ?? SendbirdError.rateLimitExceeded,
+            message: message);
+}
+
 /// InternalServerException
 class InternalServerException extends SendbirdException {
   InternalServerException({String? message, int? code})
@@ -193,6 +223,19 @@ class SessionKeyRefreshFailedException extends SendbirdException {
       : super(
             name: (SessionKeyRefreshFailedException).toString(),
             code: SendbirdError.sessionKeyRefreshFailed);
+}
+
+/// SessionRefreshTimeoutException
+/// Thrown when a session refresh did not finish within the wait deadline.
+/// The refresh may still complete later, so this is a transient error and
+/// not a confirmed session failure (no session handler notification).
+class SessionRefreshTimeoutException extends SendbirdException {
+  final bool isTransientTransport = true;
+  SessionRefreshTimeoutException()
+      : super(
+            name: (SessionRefreshTimeoutException).toString(),
+            code: SendbirdError.sessionRefreshTimeout,
+            message: 'Session refresh timed out');
 }
 
 /// AccessTokenRevokedException

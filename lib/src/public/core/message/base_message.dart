@@ -252,6 +252,7 @@ class BaseMessage extends RootMessage {
         errorCode == SendbirdError.webSocketConnectionClosed ||
         errorCode == SendbirdError.webSocketConnectionFailed ||
         errorCode == SendbirdError.requestFailed || // Check
+        errorCode == SendbirdError.ackTimeout ||
         errorCode == SendbirdError.socketChannelFrozen) {
       return true;
     }
@@ -316,7 +317,7 @@ class BaseMessage extends RootMessage {
     Chat? chat,
   }) async {
     sbLog.i(StackTrace.current, 'params.messageId: ${params.messageId}');
-    chat ??= SendbirdChat().chat;
+    chat ??= SendbirdChat.instance.chat;
 
     if (params.messageId <= 0) throw InvalidParameterException();
 
@@ -391,7 +392,7 @@ class BaseMessage extends RootMessage {
   }) async {
     sbLog.i(StackTrace.current,
         'params.scheduledMessageId: ${params.scheduledMessageId}');
-    chat ??= SendbirdChat().chat;
+    chat ??= SendbirdChat.instance.chat;
 
     return await chat.apiClient.send<BaseMessage>(
       GroupChannelScheduledMessageGetRequest(chat, params: params),

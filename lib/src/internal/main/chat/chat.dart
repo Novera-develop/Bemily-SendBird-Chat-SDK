@@ -103,6 +103,14 @@ class Chat with WidgetsBindingObserver {
   // socket on hide, defer reconnect — on the VM. (CLNP-8835)
   bool isWeb = kIsWeb;
 
+  // Connectivity change serialization:
+  // Prevents concurrent handling of rapid network changes.
+  // While one event is being processed, the latest incoming result is buffered
+  // and processed after the current one finishes (intermediate events discarded).
+  bool _isHandlingConnectivityChange = false;
+  List<ConnectivityResult>? _pendingConnectivityResults;
+  late Object sdkInstance = this;
+
   // isTest
   bool get isTest {
     return kIsWeb
@@ -149,7 +157,7 @@ class Chat with WidgetsBindingObserver {
     eventDispatcher = EventDispatcher(chat: this);
     collectionManager = CollectionManager(chat: this);
     dbManager = DBManager(chat: this);
-    deviceTokenManager = DeviceTokenManager();
+    deviceTokenManager = DeviceTokenManager(appId: appId);
     fileCacheManager = FileCacheManager(chat: this);
 
     _listenConnectivityChangedEvent();
@@ -158,6 +166,9 @@ class Chat with WidgetsBindingObserver {
   //+ FileMessage
   final Map<String, AsyncQueue> messageQueueMap = {};
   final Map<String, AsyncSimpleTask> uploadTaskMap = {};
+
+  // Deduplicates concurrent channel fetch HTTP requests for the same channel
+  final Map<String, Future<dynamic>> pendingChannelFetches = {};
 
   AsyncQueue getMessageQueue(String channelUrl) =>
       messageQueueMap[channelUrl] ?? AsyncQueue();
@@ -303,46 +314,69 @@ class Chat with WidgetsBindingObserver {
               '[connectivity_plus ^6.0.0] ${results.toString()}');
         }
 
-        if (results.contains(ConnectivityResult.mobile) ||
-            results.contains(ConnectivityResult.wifi) ||
-            results.contains(ConnectivityResult.ethernet) ||
-            results.contains(ConnectivityResult.vpn) ||
-            results.contains(ConnectivityResult.other)) {
-          if (chatContext.isChatConnected) {
-            if (SendbirdChat.currentUser != null ||
-                chatContext.currentUserId != null) {
-              if (isBackground) {
-                // Network returned while backgrounded/hidden — don't reconnect
-                // now (it would churn); the foreground/resume path reconnects
-                // via DisconnectedState.enterForeground. (CLNP-8835)
-                sbLog.d(StackTrace.current,
-                    'network online while backgrounded; defer reconnect to foreground');
-              } else {
-                sbLog.d(StackTrace.current, 'reconnect()');
-                await connectionManager.reconnect(reset: true);
-              }
-            }
-          } else if (chatContext.isFeedAuthenticated) {
-            if (SendbirdChat.currentUser != null) {
-              sbLog.d(StackTrace.current, 'refreshNotificationCollections()');
-              collectionManager.refreshNotificationCollections();
+        if (_isHandlingConnectivityChange) {
+          // Another event is already being processed — buffer the latest result
+          // and let the current handler pick it up when done.
+          _pendingConnectivityResults = results;
+          return;
+        }
+
+        await handleConnectivityResults(results);
+      });
+    }
+  }
+
+  Future<void> handleConnectivityResults(
+      List<ConnectivityResult> results) async {
+    _isHandlingConnectivityChange = true;
+    try {
+      if (results.contains(ConnectivityResult.mobile) ||
+          results.contains(ConnectivityResult.wifi) ||
+          results.contains(ConnectivityResult.ethernet) ||
+          results.contains(ConnectivityResult.vpn) ||
+          results.contains(ConnectivityResult.satellite) ||
+          results.contains(ConnectivityResult.other)) {
+        if (chatContext.isChatConnected) {
+          if (currentUser != null || chatContext.currentUserId != null) {
+            if (connectionManager.isReconnecting()) {
+              // Already reconnecting — the in-progress attempt will use the
+              // new network once the connection is established. Triggering
+              // another reconnect would cancel the ongoing WS connect and
+              // restart from scratch, causing extra latency especially on iOS
+              // where multiple connectivity events fire per network change.
+              sbLog.e(StackTrace.current, 'Already reconnecting, skip');
+            } else {
+              sbLog.e(StackTrace.current, 'reconnectForNetworkChange()');
+              await connectionManager.reconnectForNetworkChange();
             }
           }
-        } else if (results.contains(ConnectivityResult.bluetooth)) {
-          // Nothing
-        } else if (results.contains(ConnectivityResult.none)) {
-          channelCache.markAsDirtyAll(); // Check
-
-          statManager.appendWsDisconnectStat(
-            success: true,
-            errorCode: SendbirdError.networkError,
-            errorDescription: "cause=network_closed",
-          );
-
-          sbLog.d(StackTrace.current, 'disconnect()');
-          await connectionManager.disconnect(logout: false);
+        } else if (chatContext.isFeedAuthenticated) {
+          if (currentUser != null) {
+            sbLog.d(StackTrace.current, 'refreshNotificationCollections()');
+            collectionManager.refreshNotificationCollections();
+          }
         }
-      });
+      } else if (results.contains(ConnectivityResult.none)) {
+        channelCache.markAsDirtyAll(); // Check
+
+        statManager.appendWsDisconnectStat(
+          success: true,
+          errorCode: SendbirdError.networkError,
+          errorDescription: "cause=network_closed",
+        );
+
+        sbLog.d(StackTrace.current, 'disconnect()');
+        await connectionManager.disconnect(logout: false);
+      }
+    } finally {
+      _isHandlingConnectivityChange = false;
+
+      // If a newer event arrived while we were busy, process it now.
+      final pending = _pendingConnectivityResults;
+      if (pending != null) {
+        _pendingConnectivityResults = null;
+        await handleConnectivityResults(pending);
+      }
     }
   }
 
@@ -360,6 +394,8 @@ class Chat with WidgetsBindingObserver {
     sbLog.i(StackTrace.current);
     return chatContext.options;
   }
+
+  int get maxInt => kIsWeb ? 9007199254740991 : double.maxFinite.toInt();
 
   void setAppVersion(String version) {
     sbLog.i(StackTrace.current, 'version: $version');

@@ -40,9 +40,9 @@ import 'package:universal_io/io.dart';
 
 class DBManager {
   final int _dbVersion = 3;
-  final String _dbName = 'sendbird_chat';
+  late final String _dbName;
   final int _maxDBFileSize = 256; // MB
-  final String _dbVersionKey = 'com.sendbird.chat.db_version';
+  late final String _dbVersionKey;
 
   late final Isar _isar;
   bool _isInitialized = false;
@@ -57,7 +57,12 @@ class DBManager {
   late final DB _db;
   late final Directory _dbDir;
 
-  DBManager({required Chat chat}) : _chat = chat;
+  DBManager({required Chat chat}) : _chat = chat {
+    // Use appId to support multi-instance
+    final appId = chat.chatContext.appId;
+    _dbName = 'sendbird_chat_$appId';
+    _dbVersionKey = 'com.sendbird.chat.db_version_$appId';
+  }
 
   bool isInitialized() {
     return _isInitialized;
@@ -148,7 +153,7 @@ class DBManager {
       final file = File(path);
       if (await file.exists()) {
         dbFileSize = await file.length();
-        sbLog.i(StackTrace.current, '$dbFileSize');
+        sbLog.i(StackTrace.current, () => '$dbFileSize');
       }
     } catch (e) {
       sbLog.e(StackTrace.current, 'e: $e');
@@ -208,24 +213,41 @@ class DBManager {
   }
 
   // Login
-  Future<void> setLoginInfo(ChatContext context, User user) async {
-    if (isEnabled()) {
-      final login = await _db.getLogin(user.userId);
-      if (login == null) {
-        await _db.clear(); // Defensive
-      }
-
-      await _db.upsertUser(user);
-      await _db.upsertLogin(Login(
-        userId: user.userId,
-        services: context.services,
-        appInfo: context.appInfo,
-        uploadSizeLimit: context.uploadSizeLimit,
-        maxUnreadCountOnSuperGroup: context.maxUnreadCountOnSuperGroup,
-        lastConnectedAt: context.lastConnectedAt,
-        reconnectConfig: context.reconnectConfig,
-      ));
+  Future<void> setLoginInfo(ChatContext context, User user,
+      {bool Function()? shouldPersist}) async {
+    if (!isEnabled() || shouldPersist?.call() == false) return;
+    final appInfo = context.appInfo == null ? null : CAppInfo.fromAppInfo(context.appInfo!);
+    if (appInfo != null) {
+      appInfo.premiumFeatureList = List.unmodifiable(appInfo.premiumFeatureList);
+      appInfo.attributesInUse = List.unmodifiable(appInfo.attributesInUse);
     }
+    final snapshot = Login(
+      userId: user.userId,
+      services: List.unmodifiable(context.services),
+      appInfo: appInfo?.toAppInfo(),
+      uploadSizeLimit: context.uploadSizeLimit,
+      maxUnreadCountOnSuperGroup: context.maxUnreadCountOnSuperGroup,
+      lastConnectedAt: context.lastConnectedAt,
+      reconnectConfig: context.reconnectConfig == null ? null :
+          CReconnectConfiguration.fromReconnectConfiguration(context.reconnectConfig!)
+              .toReconnectConfiguration(),
+      chat: _chat,
+    );
+    final userSnapshot = CUser.fromUser(user);
+    final db = getDB();
+    final login = await db.getLogin(snapshot.userId);
+    if (shouldPersist?.call() == false) return;
+    if (login == null) {
+      await db.clear(shouldPersist: shouldPersist);
+      if (shouldPersist?.call() == false) return;
+    }
+    final savedUser = CUser.setCUser(
+        User(userId: userSnapshot.userId, nickname: userSnapshot.nickname)..set(_chat),
+        userSnapshot);
+    if (shouldPersist?.call() == false) return;
+    await db.upsertUser(savedUser, shouldPersist: shouldPersist);
+    if (shouldPersist?.call() == false) return;
+    await db.upsertLogin(snapshot, shouldPersist: shouldPersist);
   }
 
   Future<int?> getLastConnectedAt(String userId) async {
@@ -252,36 +274,36 @@ class DBManager {
     SendbirdException e, {
     bool Function()? isValid,
   }) async {
+    final connection = _chat.connectionManager;
+    final socket = connection.socketIdentity;
+    final loginRequest = _chat.chatContext.loginCompleter;
+    bool isCurrent() => identical(socket, connection.socketIdentity) &&
+        identical(loginRequest, _chat.chatContext.loginCompleter) &&
+        isValid?.call() != false;
     User? user;
-    if (isEnabled()) {
+    if (isEnabled() && isCurrent()) {
       if (e.code == SendbirdError.userNotExist ||
           e.code == SendbirdError.accessTokenNotValid ||
           e.code == SendbirdError.accessTokenRevoked) {
-        // _db.clear() wipes the ENTIRE local cache. If a logout or newer-user
-        // connect superseded this attempt, its token error is stale and must NOT
-        // erase the replacement session's cached login/offline data. Check here to
-        // skip acquiring the write txn when already stale, AND pass isValid so
-        // _db.clear re-checks INSIDE the txn — a supersede can land while awaiting
-        // the write lock (the check-to-clear TOCTOU). (CLNP-8835)
-        if (isValid == null || isValid()) {
-          await _db.clear(isValid: isValid);
-        }
+        // clear() wipes the ENTIRE local cache. If a logout or newer-user connect
+        // superseded this attempt, its token error is stale and must NOT erase the
+        // replacement session's cached login/offline data, so the check is repeated
+        // INSIDE the txn. (CLNP-8835)
+        await getDB().clear(shouldPersist: isCurrent);
       } else {
-        final login = await _db.getLogin(userId);
+        final login = await getDB().getLogin(userId);
+        if (!isCurrent()) return null;
         if (login != null) {
-          user = await _db.getUser(userId);
+          user = await getDB().getUser(userId);
+          if (!isCurrent()) return null;
           if (user != null) {
             // Fetch every awaited value FIRST (incl. the session key), so the
-            // ChatContext writes below form a single synchronous, uninterruptible
-            // block — then gate them on validity right before applying. Use
-            // cache:false so getSessionKey doesn't write ChatContext.sessionKey
-            // itself (its cache-back would resurrect a logged-out key ungated); the
-            // gated write below owns it. (CLNP-8835)
+            // ChatContext writes below form a single synchronous block — then gate
+            // them right before applying. cache:false keeps getSessionKey from
+            // writing ChatContext.sessionKey itself. (CLNP-8835)
             final sessionKey =
                 await _chat.sessionManager.getSessionKey(cache: false);
-            if (isValid != null && !isValid()) {
-              return null;
-            }
+            if (!isCurrent()) return null;
             _chat.chatContext.currentUser = user;
             _chat.chatContext.currentUserId = user.userId;
             _chat.chatContext.services = login.services;
@@ -325,6 +347,14 @@ class DBManager {
     if (isEnabled()) {
       // Persist the whole batch in a single write transaction. (CLNP-8914)
       await _db.upsertGroupChannels(channels);
+    }
+  }
+
+  Future<void> updateGroupChannelReadStatus(GroupChannel channel,
+      {required bool Function() shouldPersist}) async {
+    if (isEnabled()) {
+      await getDB().updateGroupChannelReadStatus(channel,
+          shouldPersist: shouldPersist);
     }
   }
 
@@ -618,7 +648,8 @@ class DBManager {
     List<String> filePathList,
   ) async {
     if (isEnabled()) {
-      final channels = await getGroupChannels(query: GroupChannelListQuery());
+      final channels = await getGroupChannels(
+          query: GroupChannelListQuery(chat: _chat));
       for (final channel in channels) {
         final failedMessages = await getFailedMessages(
           channelType: ChannelType.group,
@@ -982,12 +1013,12 @@ class DBManager {
       event: isCacheHit ? LocalCacheEvent.cacheHit : LocalCacheEvent.cacheMiss,
       maxDbSize: _maxDBFileSize,
       messageInitPolicy: 'cache_and_replace_by_api',
-      useLocalCache: SendbirdChat.getOptions().useCollectionCaching,
+      useLocalCache: _chat.getOptions().useCollectionCaching,
       collectionId: collection.collectionId,
     );
 
     sbLog.d(StackTrace.current,
-        '[${loadType.asString()}] ${isCacheHit ? '[HIT]' : '[MISS]($cause)'}');
+        () => '[${loadType.asString()}] ${isCacheHit ? '[HIT]' : '[MISS]($cause)'}');
     return isCacheHit;
   }
 
@@ -1025,6 +1056,7 @@ class DBManager {
     SendbirdStatistics.appendStat(
       type: SendbirdStatistics.featureLocalCacheEventType,
       data: data,
+      chat: _chat,
     );
   }
 
@@ -1053,6 +1085,7 @@ class DBManager {
     SendbirdStatistics.appendStat(
       type: SendbirdStatistics.featureLocalCacheType,
       data: data,
+      chat: _chat,
     );
   }
 }

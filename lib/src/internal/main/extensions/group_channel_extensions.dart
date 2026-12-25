@@ -143,6 +143,7 @@ extension GroupChannelExtensions on GroupChannel {
     if (member == null) return;
 
     final typingStatus = TypingStatus(
+      chat: chat,
       channelType: channelType,
       channelUrl: channelUrl,
       user: member,

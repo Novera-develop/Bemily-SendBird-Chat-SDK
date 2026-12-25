@@ -8,6 +8,7 @@ import 'package:sendbird_chat_sdk/src/public/core/channel/base_channel/base_chan
 import 'package:sendbird_chat_sdk/src/public/core/channel/group_channel/mfm/multiple_files_message_create_params.dart';
 import 'package:sendbird_chat_sdk/src/public/core/channel/group_channel/mfm/uploaded_file_info.dart';
 import 'package:sendbird_chat_sdk/src/public/core/message/base_message.dart';
+import 'package:sendbird_chat_sdk/src/public/core/message/file_message.dart';
 import 'package:sendbird_chat_sdk/src/public/core/message/root_message.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/sender.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
@@ -89,22 +90,23 @@ class MultipleFilesMessage extends BaseMessage {
           reactions: reactions,
         );
 
+  // The files and their thumbnails sign their URLs with the key of the instance
+  // that owns the message, not of the default instance.
+  @override
+  void set(Chat chat) {
+    super.set(chat);
+    for (final uploadedFileInfo in files) {
+      uploadedFileInfo.chat = chat;
+      for (final thumbnail in uploadedFileInfo.thumbnails ?? <Thumbnail>[]) {
+        thumbnail.set(chat: chat, requireAuth: requireAuth);
+      }
+    }
+  }
+
   factory MultipleFilesMessage.fromJson(Map<String, dynamic> json) {
     MultipleFilesMessage multipleFilesMessage =
         _$MultipleFilesMessageFromJson(json)
-          ..set(SendbirdChat().chat); // Set the singleton chat
-
-    for (final uploadedFileInfo in multipleFilesMessage.files) {
-      if (uploadedFileInfo.thumbnails != null &&
-          uploadedFileInfo.thumbnails!.isNotEmpty) {
-        for (final thumbnail in uploadedFileInfo.thumbnails!) {
-          thumbnail.set(
-            chat: multipleFilesMessage.chat,
-            requireAuth: multipleFilesMessage.requireAuth,
-          );
-        }
-      }
-    }
+          ..set(SendbirdChat.instance.chat); // Set the singleton chat
 
     // Scheduled message
     if (json['scheduled_message_id'] != null) {
@@ -138,7 +140,7 @@ class MultipleFilesMessage extends BaseMessage {
           size: uploadableFileInfo.fileInfo.fileSize ?? 0,
           type: uploadableFileInfo.fileInfo.mimeType,
           requireAuth: false,
-        )..chat = SendbirdChat().chat;
+        )..chat = channel.chat;
         files.add(uploadedFileInfo);
       }
     }

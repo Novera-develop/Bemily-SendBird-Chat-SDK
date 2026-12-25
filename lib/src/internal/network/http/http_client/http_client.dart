@@ -36,6 +36,10 @@ class HttpClient {
   // uploads specifically. chat-js has no dedicated stat-upload timeout.
   // (CLNP-8835)
   final statUploadTimeoutSec = 25;
+  static const minRequestDeadline = Duration(seconds: 45);
+  static const _requestDeadlineMargin = Duration(seconds: 5);
+  static const _requestAttemptsPerDeadline = 2;
+  static final _deadlineScopeKey = Object();
   final Map<String, MultipartRequest> uploadingMultipartRequests = {};
   StreamController? errorStreamController =
       StreamController<SendbirdException>.broadcast(sync: true);
@@ -50,10 +54,13 @@ class HttpClient {
     required ChatContext chatContext,
     required SessionManager sessionManager,
     StatManager? statManager,
+    http.Client? client,
   })  : _chatContext = chatContext,
         _sessionManager = sessionManager,
         _statManager = statManager {
-    if (kIsWeb) {
+    if (client != null) {
+      _client = client;
+    } else if (kIsWeb) {
       _client = http.Client();
     } else {
       _client = IOClient(io.HttpClient());
@@ -155,7 +162,18 @@ class HttpClient {
     required Uri uri,
     Map<String, dynamic>? queryParams,
     Map<String, String>? headers,
-  }) async {
+    bool allowSessionKeyRefresh = true,
+  }) {
+    return _withDeadline(
+        () => _get(uri, queryParams, headers, allowSessionKeyRefresh));
+  }
+
+  Future<dynamic> _get(
+    Uri uri,
+    Map<String, dynamic>? queryParams,
+    Map<String, String>? headers,
+    bool allowSessionKeyRefresh,
+  ) async {
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers ?? {});
 
@@ -164,10 +182,10 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
 
     http.Response res = await _send(HttpMethod.get, uri, headers: allHeaders);
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.get, uri, headers: allHeaders);
     }
@@ -180,7 +198,20 @@ class HttpClient {
     Map<String, dynamic> body = const {},
     Map<String, String> headers = const {},
     bool? isAuthenticateFeed,
-  }) async {
+    bool allowSessionKeyRefresh = true,
+  }) {
+    return _withDeadline(() => _post(uri, queryParams, body, headers,
+        isAuthenticateFeed, allowSessionKeyRefresh));
+  }
+
+  Future<dynamic> _post(
+    Uri uri,
+    Map<String, dynamic> queryParams,
+    Map<String, dynamic> body,
+    Map<String, String> headers,
+    bool? isAuthenticateFeed,
+    bool allowSessionKeyRefresh,
+  ) async {
     final allHeaders = _commonHeaders(isAuthenticateFeed: isAuthenticateFeed);
     allHeaders.addAll(headers);
 
@@ -189,11 +220,11 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
     }
@@ -205,7 +236,19 @@ class HttpClient {
     Map<String, dynamic> queryParams = const {},
     Map<String, dynamic> body = const {},
     Map<String, String> headers = const {},
-  }) async {
+    bool allowSessionKeyRefresh = true,
+  }) {
+    return _withDeadline(
+        () => _put(uri, queryParams, body, headers, allowSessionKeyRefresh));
+  }
+
+  Future<dynamic> _put(
+    Uri uri,
+    Map<String, dynamic> queryParams,
+    Map<String, dynamic> body,
+    Map<String, String> headers,
+    bool allowSessionKeyRefresh,
+  ) async {
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -214,11 +257,11 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
     }
@@ -230,7 +273,19 @@ class HttpClient {
     Map<String, dynamic> queryParams = const {},
     Map<String, dynamic> body = const {},
     Map<String, String> headers = const {},
-  }) async {
+    bool allowSessionKeyRefresh = true,
+  }) {
+    return _withDeadline(
+        () => _delete(uri, queryParams, body, headers, allowSessionKeyRefresh));
+  }
+
+  Future<dynamic> _delete(
+    Uri uri,
+    Map<String, dynamic> queryParams,
+    Map<String, dynamic> body,
+    Map<String, String> headers,
+    bool allowSessionKeyRefresh,
+  ) async {
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -239,11 +294,11 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     http.Response res =
         await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res =
           await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
@@ -327,7 +382,7 @@ class HttpClient {
     );
 
     sbLog.d(StackTrace.current,
-        '\n-[url] $uri\n-[method] $method\n-[headers] ${jsonEncoder.convert(request.headers)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+        () => '\n-[url] $uri\n-[method] $method\n-[headers] ${jsonEncoder.convert(request.headers)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
 
     String? reqId = body?['request_id'];
     http.Response res;
@@ -348,7 +403,7 @@ class HttpClient {
           progressHandler: progressHandler,
         );
 
-        sbLog.d(StackTrace.current, 'Retry');
+        sbLog.d(StackTrace.current, () => 'Retry');
         if (reqId != null) {
           uploadingMultipartRequests[reqId] = retryRequest;
         }
@@ -414,6 +469,36 @@ class HttpClient {
     return commonHeaders;
   }
 
+  static const int _httpStatusTooManyRequests = 429;
+
+  /// 429 응답의 대기 시간. Retry-After(초) 헤더가 우선, 없으면
+  /// x-ratelimit-reset(초, 소수 가능)을 쓴다. 둘 다 없거나 파싱 불가면 null.
+  static Duration? parseRateLimitRetryAfter(Map<String, String> headers) {
+    for (final key in const ['retry-after', 'x-ratelimit-reset']) {
+      final raw = headers[key];
+      if (raw == null) continue;
+      final seconds = double.tryParse(raw.trim());
+      if (seconds == null || seconds < 0) continue;
+      return Duration(milliseconds: (seconds * 1000).round());
+    }
+    return null;
+  }
+
+  RateLimitExceededException _rateLimitException(
+    http.Response response,
+    dynamic body,
+  ) {
+    final message =
+        body is Map ? body['message'] as String? : response.body.toString();
+    final code = body is Map ? body['code'] as int? : null;
+    return RateLimitExceededException(
+      message: message,
+      code: code,
+      httpStatusCode: response.statusCode,
+      retryAfter: parseRateLimitRetryAfter(response.headers),
+    );
+  }
+
   Future<dynamic> _response(http.Response response) async {
     dynamic body;
 
@@ -421,16 +506,21 @@ class HttpClient {
       body = jsonDecode(response.body.toString());
     } catch (e) {
       sbLog.e(StackTrace.current, 'e: $e');
+      if (response.statusCode == _httpStatusTooManyRequests) {
+        // 본문이 JSON 이 아니어도 429 는 typed 예외로 전달한다.
+        throw _rateLimitException(response, null);
+      }
       throw MalformedDataException();
     }
 
-    final headersString = jsonEncoder.convert(response.headers);
-    final bodyString = '${response.statusCode} ${jsonEncoder.convert(body)}';
     final hasErrorCode =
         response.statusCode >= 400 && response.statusCode < 500;
     final logFunc = hasErrorCode ? sbLog.e : sbLog.d;
-    logFunc(StackTrace.current,
-        '\n-[url] ${response.request!.url}\n-[response_headers] $headersString\n-[response] $bodyString');
+    logFunc(StackTrace.current, () {
+      final headersString = jsonEncoder.convert(response.headers);
+      final bodyString = '${response.statusCode} ${jsonEncoder.convert(body)}';
+      return '\n-[url] ${response.request!.url}\n-[response_headers] $headersString\n-[response] $bodyString';
+    });
 
     if (response.statusCode >= 400 && response.statusCode < 500) {
       final err =
@@ -447,6 +537,8 @@ class HttpClient {
       case 403:
         throw UnauthorizedException(
             message: body['message'], code: body['code']);
+      case _httpStatusTooManyRequests:
+        throw _rateLimitException(response, body);
       case 500:
       default:
         throw InternalServerException(
@@ -454,7 +546,30 @@ class HttpClient {
     }
   }
 
-  Future<bool> _checkSessionKeyExpired(http.Response response) async {
+  /// Covers two sends and one session refresh wait, never below [minRequestDeadline].
+  Duration get requestDeadline {
+    final derived = _chatContext.options.reconnectAttemptDeadline +
+        Duration(seconds: apiTimeoutSec * _requestAttemptsPerDeadline) +
+        _requestDeadlineMargin;
+    return derived > minRequestDeadline ? derived : minRequestDeadline;
+  }
+
+  Future<T> _withDeadline<T>(Future<T> Function() request) {
+    final deadline = requestDeadline;
+    final scope = _DeadlineScope();
+    return runZoned(
+      () => request().timeout(deadline, onTimeout: () {
+        scope.expired = true;
+        sbLog.e(StackTrace.current,
+            '[TimeoutException] requestDeadline: $deadline');
+        throw TimeoutException('API request deadline exceeded', deadline);
+      }),
+      zoneValues: {_deadlineScopeKey: scope},
+    );
+  }
+
+  Future<bool> _checkSessionKeyExpired(http.Response response,
+      [bool allowSessionKeyRefresh = true]) async {
     dynamic body;
 
     try {
@@ -469,9 +584,16 @@ class HttpClient {
           SendbirdException(message: body['message'], code: body['code']);
       errorStreamController?.sink.add(err);
 
-      if (err.code == SendbirdError.sessionKeyExpired) {
+      if (allowSessionKeyRefresh &&
+          err.code == SendbirdError.sessionKeyExpired) {
         try {
           await _sessionManager.updateSessionKey();
+          // The caller already gave up; never resend its request afterwards.
+          final scope = Zone.current[_deadlineScopeKey] as _DeadlineScope?;
+          if (scope != null && scope.expired) {
+            throw TimeoutException(
+                'API request deadline exceeded', requestDeadline);
+          }
           return true;
         } catch (e) {
           sbLog.e(StackTrace.current, 'e: $e');
@@ -518,4 +640,8 @@ class HttpClient {
     });
     return result;
   }
+}
+
+class _DeadlineScope {
+  bool expired = false;
 }

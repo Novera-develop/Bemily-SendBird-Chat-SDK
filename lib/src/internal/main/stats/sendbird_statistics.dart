@@ -19,7 +19,7 @@ class SendbirdStatistics {
     Chat? chat,
   }) async {
     sbLog.i(StackTrace.current, 'type: $type');
-    return await (chat ?? SendbirdChat().chat)
+    return await (chat ?? SendbirdChat.instance.chat)
         .statManager
         .appendStat(type: type, data: data);
   }

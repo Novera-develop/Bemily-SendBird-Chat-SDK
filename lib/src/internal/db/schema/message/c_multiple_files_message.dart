@@ -145,7 +145,7 @@ class CUploadedFileInfo {
         thumbnails:
             thumbnails?.map((cThumbnail) => cThumbnail.toThumbnail()).toList(),
         requireAuth: requireAuth,
-      )..chat = SendbirdChat().chat;
+      );
     }
     return null;
   }

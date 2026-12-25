@@ -50,6 +50,10 @@ class _ClearSupersededException implements Exception {
 class DB {
   final Chat _chat;
   final Isar _isar;
+  final Map<String, String> _groupChannelSignatures = {};
+  final Map<String, Future<void>> _groupChannelWrites = {};
+  Future<void> _pendingPersistence = Future<void>.value();
+  Object _groupChannelWriteGeneration = Object();
 
   DB({
     required Chat chat,
@@ -64,34 +68,50 @@ class DB {
     });
   }
 
-  // [isValid] gates the destructive clear against a supersede. writeTxn() awaits the
-  // write lock and _isar.clear() then deletes collections asynchronously, so the
-  // generation can change at two points, and both are re-checked: INSIDE the txn
-  // before the delete (skip it) and again AFTER the delete before commit (throw to
-  // ROLL the transaction back). A stale attempt therefore can't wipe the
-  // replacement session's cached data. One tiny residual remains — between the
-  // post-delete check and the commit itself — that would need a shared
-  // generation/clear lock to close entirely. (CLNP-8835)
-  Future<void> clear({bool Function()? isValid}) async {
-    try {
-      await _isar.writeTxn(() async {
-        if (isValid != null && !isValid()) {
-          return;
-        }
-        await _isar.clear();
-        if (isValid != null && !isValid()) {
-          throw const _ClearSupersededException();
-        }
-      });
-    } on _ClearSupersededException {
-      // Superseded while _isar.clear() ran: the transaction rolled back, so the
-      // replacement session's cache is preserved.
-    }
+  // [shouldPersist] gates the destructive clear against a supersede. writeTxn()
+  // awaits the write lock and _isar.clear() then deletes collections
+  // asynchronously, so it is re-checked INSIDE the txn before the delete (skip it)
+  // and again AFTER the delete before commit (throw to ROLL the transaction back).
+  // (CLNP-8835)
+  Future<void> clear({bool Function()? shouldPersist}) async {
+    if (shouldPersist?.call() == false) return;
+    _groupChannelWriteGeneration = Object();
+    _groupChannelWrites.clear();
+    _groupChannelSignatures.clear();
+    await _enqueuePersistence(() async {
+      if (shouldPersist?.call() == false) return;
+      try {
+        await _isar.writeTxn(() async {
+          if (shouldPersist?.call() == false) return;
+          await _isar.clear();
+          if (shouldPersist?.call() == false) {
+            throw const _ClearSupersededException();
+          }
+        });
+      } on _ClearSupersededException {
+        // Superseded while _isar.clear() ran: the transaction rolled back, so the
+        // replacement session's cache is preserved.
+      }
+    });
+  }
+
+  Future<void> _enqueuePersistence(Future<void> Function() persist) {
+    final generation = _groupChannelWriteGeneration;
+    final previous = _pendingPersistence;
+    final pending = (() async {
+      await previous;
+      if (identical(generation, _groupChannelWriteGeneration)) {
+        await persist();
+      }
+    })();
+    _pendingPersistence = pending.catchError((Object _) {});
+    return pending;
   }
 
   // Login
-  Future<void> upsertLogin(Login login) async {
-    await CLogin.upsert(_chat, _isar, login);
+  Future<void> upsertLogin(Login login, {bool Function()? shouldPersist}) async {
+    if (shouldPersist?.call() == false) return;
+    await CLogin.upsert(_chat, _isar, login, shouldPersist: shouldPersist);
   }
 
   Future<Login?> getLogin(String userId) async {
@@ -262,20 +282,61 @@ class DB {
   }
 
   // GroupChannel
-  Future<void> upsertGroupChannel(GroupChannel channel) async {
-    await CGroupChannel.upsert(_chat, _isar, channel);
+  Future<void> updateGroupChannelReadStatus(GroupChannel channel,
+      {required bool Function() shouldPersist}) {
+    final persist = CGroupChannel.prepareReadStatusUpdate(
+        _isar, channel, shouldPersist);
+    return _enqueuePersistence(() async {
+      if (shouldPersist()) await _chat.dbManager.write(persist);
+    });
   }
+
+  Future<void> upsertGroupChannel(GroupChannel channel) =>
+      upsertGroupChannels([channel]);
 
   // Batch-upsert a list of channels in a SINGLE write transaction — one durable
   // commit for the whole page instead of one per channel (and one per member).
   // This is the back-sync / loadMore hot path. (CLNP-8914)
-  Future<void> upsertGroupChannels(List<GroupChannel> channels) async {
-    if (channels.isEmpty) return;
-    await _chat.dbManager.write(() async {
-      for (final channel in channels) {
-        await CGroupChannel.putWithinTxn(_chat, _isar, channel);
+  // A channel whose content equals its pending write is not written again.
+  Future<void> upsertGroupChannels(List<GroupChannel> channels) {
+    final waits = <Future<void>>{};
+    final snapshots = <String, GroupChannelPersistence>{};
+    for (final channel in channels) {
+      final channelUrl = channel.channelUrl;
+      final snapshot = CGroupChannel.prepareUpsert(_isar, channel);
+      if (_groupChannelSignatures[channelUrl] == snapshot.signature) {
+        final previous = _groupChannelWrites[channelUrl];
+        if (previous != null) waits.add(previous);
+        continue;
       }
-    });
+      _groupChannelSignatures[channelUrl] = snapshot.signature;
+      snapshots[channelUrl] = snapshot;
+    }
+    if (snapshots.isNotEmpty) {
+      late final Future<void> pending;
+      pending = _enqueuePersistence(() async {
+        try {
+          await _chat.dbManager.write(() async {
+            for (final snapshot in snapshots.values) {
+              await snapshot.persist();
+            }
+          });
+        } finally {
+          for (final channelUrl in snapshots.keys) {
+            if (identical(_groupChannelWrites[channelUrl], pending)) {
+              _groupChannelWrites.remove(channelUrl);
+              _groupChannelSignatures.remove(channelUrl);
+            }
+          }
+        }
+      });
+      for (final channelUrl in snapshots.keys) {
+        _groupChannelWrites[channelUrl] = pending;
+      }
+      waits.add(pending);
+    }
+    if (waits.isEmpty) return Future<void>.value();
+    return waits.length == 1 ? waits.first : Future.wait(waits);
   }
 
   Future<GroupChannel?> getGroupChannel(String channelUrl) async {
@@ -305,7 +366,10 @@ class DB {
   }
 
   Future<void> deleteGroupChannel(String channelUrl) async {
-    await CGroupChannel.delete(_chat, _isar, channelUrl);
+    await _enqueuePersistence(() async {
+      _groupChannelSignatures.remove(channelUrl);
+      await CGroupChannel.delete(_chat, _isar, channelUrl);
+    });
   }
 
   Future<int> getGroupChannelCount() async {
@@ -470,7 +534,9 @@ class DB {
   }
 
   Future<void> deleteChannelMessage(String rootId) async {
-    await CChannelMessage.delete(_chat, _isar, rootId);
+    await _enqueuePersistence(() async {
+      await CChannelMessage.delete(_chat, _isar, rootId);
+    });
   }
 
   // Message
@@ -523,7 +589,9 @@ class DB {
 
   // UserMessage
   Future<void> upsertUserMessage(UserMessage message) async {
-    await CUserMessage.upsert(_chat, _isar, message);
+    await _enqueuePersistence(() async {
+      await CUserMessage.upsert(_chat, _isar, message);
+    });
   }
 
   Future<UserMessage?> getUserMessage(String rootId) async {
@@ -531,7 +599,9 @@ class DB {
   }
 
   Future<void> deleteUserMessage(String rootId) async {
-    await CUserMessage.delete(_chat, _isar, rootId);
+    await _enqueuePersistence(() async {
+      await CUserMessage.delete(_chat, _isar, rootId);
+    });
   }
 
   Future<int> getUserMessageCount() async {
@@ -540,7 +610,9 @@ class DB {
 
   // FileMessage
   Future<void> upsertFileMessage(FileMessage message) async {
-    await CFileMessage.upsert(_chat, _isar, message);
+    await _enqueuePersistence(() async {
+      await CFileMessage.upsert(_chat, _isar, message);
+    });
   }
 
   Future<FileMessage?> getFileMessage(String rootId) async {
@@ -548,7 +620,9 @@ class DB {
   }
 
   Future<void> deleteFileMessage(String rootId) async {
-    await CFileMessage.delete(_chat, _isar, rootId);
+    await _enqueuePersistence(() async {
+      await CFileMessage.delete(_chat, _isar, rootId);
+    });
   }
 
   Future<int> getFileMessageCount() async {
@@ -557,7 +631,9 @@ class DB {
 
   // MultipleFilesMessage
   Future<void> upsertMultipleFilesMessage(MultipleFilesMessage message) async {
-    await CMultipleFilesMessage.upsert(_chat, _isar, message);
+    await _enqueuePersistence(() async {
+      await CMultipleFilesMessage.upsert(_chat, _isar, message);
+    });
   }
 
   Future<MultipleFilesMessage?> getMultipleFilesMessage(String rootId) async {
@@ -565,7 +641,9 @@ class DB {
   }
 
   Future<void> deleteMultipleFilesMessage(String rootId) async {
-    await CMultipleFilesMessage.delete(_chat, _isar, rootId);
+    await _enqueuePersistence(() async {
+      await CMultipleFilesMessage.delete(_chat, _isar, rootId);
+    });
   }
 
   Future<int> getMultipleFilesMessageCount() async {
@@ -574,7 +652,9 @@ class DB {
 
   // AdminMessage
   Future<void> upsertAdminMessage(AdminMessage message) async {
-    await CAdminMessage.upsert(_chat, _isar, message);
+    await _enqueuePersistence(() async {
+      await CAdminMessage.upsert(_chat, _isar, message);
+    });
   }
 
   Future<AdminMessage?> getAdminMessage(String rootId) async {
@@ -582,7 +662,9 @@ class DB {
   }
 
   Future<void> deleteAdminMessage(String rootId) async {
-    await CAdminMessage.delete(_chat, _isar, rootId);
+    await _enqueuePersistence(() async {
+      await CAdminMessage.delete(_chat, _isar, rootId);
+    });
   }
 
   Future<int> getAdminMessageCount() async {
@@ -607,8 +689,9 @@ class DB {
   }
 
   // User
-  Future<void> upsertUser(User user) async {
-    await CUser.upsert(_chat, _isar, user);
+  Future<void> upsertUser(User user, {bool Function()? shouldPersist}) async {
+    if (shouldPersist?.call() == false) return;
+    await CUser.upsert(_chat, _isar, user, shouldPersist: shouldPersist);
   }
 
   Future<User?> getUser(String userId) async {

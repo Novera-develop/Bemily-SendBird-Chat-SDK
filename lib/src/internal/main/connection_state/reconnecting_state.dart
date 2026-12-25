@@ -19,7 +19,8 @@ class ReconnectingState extends BaseConnectionState {
     String? wsHost,
   }) async {
     sbLog.i(StackTrace.current, 'userId: $userId');
-    if (chat.chatContext.currentUserId == userId &&
+    if (chat.connectionManager.matchesSessionCredentials(userId,
+            accessToken: accessToken, apiHost: apiHost, wsHost: wsHost) &&
         chat.chatContext.loginCompleter != null &&
         !chat.chatContext.loginCompleter!.isCompleted) {
       return chat.chatContext.loginCompleter!.future;
@@ -45,7 +46,7 @@ class ReconnectingState extends BaseConnectionState {
   Future<bool> reconnect({bool reset = false, bool byUser = false}) async {
     sbLog.i(StackTrace.current);
     return await chat.connectionManager
-        .doReconnect(reset: reset, byUser: byUser);
+        .doReconnect(reset: reset, foregroundOnly: !byUser);
   }
 
   @override
@@ -58,12 +59,6 @@ class ReconnectingState extends BaseConnectionState {
   @override
   Future<void> enterForeground() async {
     sbLog.i(StackTrace.current);
-    // If the deferred attempt was a delayed (soft-rate-limit) retry, resume it as
-    // one — doReconnect can't re-infer that here because the session still
-    // exists. (CLNP-8835)
-    final isDelayedConnecting =
-        chat.connectionManager.consumeResumeReconnectAsDelayed();
-    await chat.connectionManager
-        .doReconnect(reset: true, isDelayedConnecting: isDelayedConnecting);
+    await chat.connectionManager.doReconnect(reset: true);
   }
 }
