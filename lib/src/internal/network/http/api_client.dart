@@ -10,6 +10,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart'
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/http_client.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/api_request.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/user/push/user_push_unregister_request.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 
 class ApiClient {
@@ -135,6 +136,7 @@ class ApiClient {
 
       _statManager?.endApiResultStat(
         endpoint: uri.toString(),
+        operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
         method: request.method.name.toUpperCase(),
         success: true,
       );
@@ -146,6 +148,7 @@ class ApiClient {
       if (e is SendbirdException) {
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: e.code,
@@ -162,6 +165,7 @@ class ApiClient {
 
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: exception.code,

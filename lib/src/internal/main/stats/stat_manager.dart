@@ -604,6 +604,7 @@ class StatManager {
 
   void endApiResultStat({
     required String endpoint,
+    String? operation,
     required String method,
     required bool success,
     int? errorCode,
@@ -624,7 +625,7 @@ class StatManager {
     await appendStat(
       type: StatUtils.getStatTypeString(StatType.apiResult),
       data: <String, dynamic>{
-        'endpoint': endpoint,
+        'endpoint': operation ?? endpoint,
         'method': method,
         'success': success,
         'latency': latency,
