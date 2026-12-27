@@ -104,7 +104,7 @@ class SessionManager {
   }
 
   // Set a `sessionKey` that will be used for SDK globally
-  Future<void> setSessionKey(String? sessionKey) async {
+  Future<void> setSessionKey(String? sessionKey, {bool logout = false}) async {
     sbLog.d(StackTrace.current);
 
     _chat.chatContext.sessionKey = sessionKey;
@@ -113,7 +113,7 @@ class SessionManager {
     if (sessionKey != null && _savedKey == sessionKey && _savedOwner == userId) return;
     _savedKey = null;
     _savedOwner = null;
-    if (userId == null) return;
+    if (userId == null && !logout) return;
     await _enqueue(() async {
       if (!identical(write, _keyWriteIdentity)) return null;
       final prefs = await SharedPreferences.getInstance();
@@ -123,6 +123,7 @@ class SessionManager {
         await prefs.remove(_versionPath);
         await _store.delete(_sessionKeyPath).timeout(_storageTimeout);
       } else {
+        if (userId == null) return null;
         await _save(prefs, userId, sessionKey);
         if (identical(write, _keyWriteIdentity)) {
           _savedOwner = userId;

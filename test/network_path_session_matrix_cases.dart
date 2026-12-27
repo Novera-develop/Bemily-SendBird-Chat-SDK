@@ -8,6 +8,8 @@ class _MemoryKeys implements SessionKeyStore {
   int reads = _none;
   bool failRead = false;
   bool failDelete = false;
+  bool deleting = false;
+  Completer<void>? deleteGate;
   Completer<void>? writeGate;
 
   @override
@@ -25,6 +27,8 @@ class _MemoryKeys implements SessionKeyStore {
 
   @override
   Future<void> delete(String path) async {
+    deleting = true;
+    if (deleteGate != null) await deleteGate!.future;
     if (failDelete) throw StateError(_cacheSessionStage);
     values.remove(path);
   }
@@ -77,6 +81,32 @@ class _Nf5Harness {
 }
 
 void _registerNf5Tests() {
+  const versionPath = '$_nf5PrefsKey.version';
+  const deleteBudget = Duration(seconds: 2);
+  for (final delayed in _hookModes) {
+    testWidgets('P3 logout boundary cold start delayed delete=$delayed', (tester) async {
+      final h = _Nf5Harness(tester);
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey(versionPath), isTrue);
+      final restarted = Chat(appId: _appId, options: SendbirdChatOptions(
+          useCollectionCaching: false, sessionKeyStore: h.keys));
+      expect(restarted.chatContext.currentUserId, isNull);
+      if (delayed) h.keys.deleteGate = Completer<void>();
+      var done = false;
+      final logout = restarted.disconnect().then((_) => done = true);
+      await _flush(tester);
+      await tester.pump(deleteBudget);
+      expect(done, isTrue);
+      await logout;
+      expect(prefs.containsKey(versionPath), isFalse);
+      expect(h.keys.values.isEmpty, !delayed);
+      restarted.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+      expect(await restarted.sessionManager.getSessionKey(), isNull);
+      h.keys.deleteGate?.complete();
+    });
+  }
+
   testWidgets('P3 log safety storage read failure', (tester) async {
     final h = _Nf5Harness(tester);
     final chat = h.fixture.chat;
@@ -1424,8 +1454,8 @@ class _Nf6SessionContinuation extends SessionManager {
   Completer<void>? gate;
   bool entered = false;
   @override
-  Future<void> setSessionKey(String? key) async {
-    await super.setSessionKey(key);
+  Future<void> setSessionKey(String? key, {bool logout = false}) async {
+    await super.setSessionKey(key, logout: logout);
     if (gate != null && key == _nf2StaleKey && !entered) {
       entered = true;
       await gate!.future;

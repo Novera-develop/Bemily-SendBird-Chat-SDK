@@ -297,7 +297,7 @@ class _Sessions implements SessionManager {
     return _userId;
   }
   @override
-  Future<void> setSessionKey(String? sessionKey) async {
+  Future<void> setSessionKey(String? sessionKey, {bool logout = false}) async {
     writtenKeys.add(sessionKey);
   }
   @override

@@ -646,7 +646,7 @@ class ConnectionManager {
       chat.apiClient.cleanUp();
 
       if (logout) {
-        await chat.sessionManager.setSessionKey(null);
+        await chat.sessionManager.setSessionKey(null, logout: true);
         if (supersededBackgroundClose()) return;
         await chat.eventDispatcher.onLogout();
         if (supersededBackgroundClose()) return;
