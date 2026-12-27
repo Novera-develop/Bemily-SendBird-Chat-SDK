@@ -97,6 +97,16 @@ class _Nf5Harness {
       fixture.sockets.last.data('$command${jsonEncode(payload)}');
 }
 
+class _FailingVersionPrefs extends InMemorySharedPreferencesStore {
+  _FailingVersionPrefs() : super.empty();
+  static const versionSuffix = '.version';
+  @override
+  Future<bool> remove(String key) async {
+    if (key.endsWith(versionSuffix)) throw StateError(versionSuffix);
+    return super.remove(key);
+  }
+}
+
 class _HeldUploadTransport extends http.BaseClient {
   final started = Completer<void>();
   final resume = Completer<void>();
@@ -122,6 +132,59 @@ void _registerNf5Tests() {
   const replyNext = 'next';
   const replyTimestamp = 'ts';
   const endPage = '';
+  testWidgets('P3 persistence version removal failure', (tester) async {
+    final h = _Nf5Harness(tester);
+    final old = SharedPreferencesStorePlatform.instance;
+    SharedPreferencesStorePlatform.instance = _FailingVersionPrefs();
+    addTearDown(() { SharedPreferencesStorePlatform.instance = old; });
+    await h.sessions.setSessionKey(_nextSessionKey);
+    await h.fixture.chat.disconnect();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(h.keys.deleting, isTrue);
+    expect(restored, isNull);
+  });
+
+  testWidgets('P3 persistence delayed delete races new key', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    await h.sessions.setSessionKey(_userId);
+    h.keys.deleteGate = Completer<void>();
+    final done = chat.disconnect();
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await done;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    h.keys.deleteGate!.complete();
+    await _flush(tester);
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(restored != null, isTrue);
+  });
+
+  testWidgets('P3 persistence setOptions', (tester) async {
+    final sdk = SendbirdChat.create();
+    final old = _MemoryKeys();
+    final next = _MemoryKeys();
+    await sdk.init(appId: _appId, options: SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: old));
+    sdk.setOptions(SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: next));
+    sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+    await sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+    expect(sdk.getOptions().sessionKeyStore, same(next));
+    expect(old.values.isEmpty, isTrue);
+    expect(next.values.isNotEmpty, isTrue);
+  });
+
   testWidgets('P3 overlap reconnect during logout', (tester) async {
     final h = _Nf5Harness(tester);
     await h.login(tester);

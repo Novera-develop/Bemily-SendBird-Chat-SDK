@@ -85,7 +85,10 @@ class SessionManager {
   static const _versionField = 'version';
   static const _versionSuffix = '.version';
   static const _storageTimeout = Duration(seconds: 2);
-  final SessionKeyStore _store;
+  SessionKeyStore get _store =>
+      _chat.chatContext.options.sessionKeyStore ?? const _SecureSessionKeyStore();
+  SessionKeyStore? _savedStore;
+  bool _deleting = false;
   Future<void> _pending = Future.value();
   String? _savedOwner;
   String? _savedKey;
@@ -94,8 +97,7 @@ class SessionManager {
   late AccessTokenRequester accessTokenRequester;
 
   SessionManager({required Chat chat})
-      : _chat = chat,
-        _store = chat.chatContext.options.sessionKeyStore ?? const _SecureSessionKeyStore() {
+      : _chat = chat {
     // Use appId to support multi-instance
     final appId = chat.chatContext.appId;
     _userIdKeyPath = 'com.sendbird.chat.user_id_$appId';
@@ -110,22 +112,36 @@ class SessionManager {
     _chat.chatContext.sessionKey = sessionKey;
     final userId = _chat.chatContext.currentUserId;
     final write = _keyWriteIdentity = Object();
-    if (sessionKey != null && _savedKey == sessionKey && _savedOwner == userId) return;
+    final store = _store;
+    if (sessionKey != null && _savedKey == sessionKey &&
+        _savedOwner == userId && identical(_savedStore, store)) return;
+    _savedStore = null;
     _savedKey = null;
     _savedOwner = null;
     if (userId == null && !logout) return;
     await _enqueue(() async {
       if (!identical(write, _keyWriteIdentity)) return null;
-      final prefs = await SharedPreferences.getInstance();
-      if (!identical(write, _keyWriteIdentity)) return null;
-      await _removeLegacy(prefs);
       if (sessionKey == null) {
-        await prefs.remove(_versionPath);
-        await _store.delete(_sessionKeyPath).timeout(_storageTimeout);
+        _deleting = true;
+        try {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.remove(_versionPath);
+            await _removeLegacy(prefs);
+          } finally {
+            await store.delete(_sessionKeyPath);
+          }
+        } finally {
+          _deleting = false;
+        }
       } else {
         if (userId == null) return null;
-        await _save(prefs, userId, sessionKey);
+        final prefs = await SharedPreferences.getInstance();
+        await _removeLegacy(prefs);
+        if (!identical(write, _keyWriteIdentity)) return null;
+        await _save(store, prefs, userId, sessionKey);
         if (identical(write, _keyWriteIdentity)) {
+          _savedStore = store;
           _savedOwner = userId;
           _savedKey = sessionKey;
         }
@@ -151,7 +167,7 @@ class SessionManager {
     final socket = _chat.connectionManager.socketIdentity;
     final login = _chat.chatContext.loginCompleter;
     final userId = _chat.chatContext.currentUserId;
-    if (userId == null) return null;
+    if (userId == null || _deleting) return null;
     final write = _keyWriteIdentity;
     final decryptedSessionKey = await _enqueue(() => _restore(userId));
     if (!identical(write, _keyWriteIdentity) ||
@@ -348,10 +364,10 @@ class SessionManager {
     if (prefs.containsKey(_sessionKeyPath)) await prefs.remove(_sessionKeyPath);
   }
 
-  Future<void> _save(SharedPreferences prefs, String userId, String value) async {
+  Future<void> _save(SessionKeyStore store, SharedPreferences prefs, String userId, String value) async {
     final version = const Uuid().v4();
     await prefs.setString(_versionPath, version);
-    await _store.write(_sessionKeyPath, jsonEncode({
+    await store.write(_sessionKeyPath, jsonEncode({
       _ownerField: userId, _versionField: version, _keyField: value,
     })).timeout(_storageTimeout);
   }
