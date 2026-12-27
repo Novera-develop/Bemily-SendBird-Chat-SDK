@@ -154,6 +154,35 @@ void _registerNf5Tests() {
     await _flush(tester);
   });
 
+  testWidgets('P3 same owner transport change', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final f = h.fixture;
+    final chat = f.chat;
+    final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+    chat.eventManager.addChannelHandler(_appId, handler);
+    final owner = chat.chatContext.accountIdentity;
+    final response = Completer<http.Response>();
+    final sent = Completer<void>();
+    chat.apiClient = ApiClient(chatContext:chat.chatContext,sessionManager:h.sessions,
+        client:MockClient((_) {sent.complete();return response.future;}));
+    await f.sockets.last.data(audit.message(_two));
+    await _flush(tester);
+    expect(sent.isCompleted, isTrue);
+    final recovery = f.connection.recoverTransport();
+    await _flush(tester);
+    await f.sockets.last.login();
+    await _flush(tester);
+    expect(await recovery, TransportRecoveryResult.authenticated);
+    expect(identical(owner, chat.chatContext.accountIdentity),isTrue);
+    response.complete(http.Response(jsonEncode(audit.channelJson(audit.A.room)),_u5gHttpOk));
+    await _flush(tester);
+    final cached = chat.channelCache.find<GroupChannel>(channelKey:audit.A.room);
+    expect(handler.messages, hasLength(_one));
+    expect(cached?.lastMessage?.messageId, _two);
+    await chat.disconnect();
+  });
+
   testWidgets('P3 overlap READ suspension', (tester) async {
     final h = _Nf5Harness(tester);
     await h.login(tester);
