@@ -23,3 +23,25 @@ String getUrlEncodedUserId(Chat chat, String? userId) {
 List<String> getUrlEncodedUserIds(Chat chat, List<String> userIds) {
   return userIds.map((userId) => Uri.encodeComponent(userId)).toList();
 }
+
+const _webSocketRefusal = 'was not upgraded to websocket';
+const _retryPrefix = 'retry_after≈';
+const _secondsUnit = 's';
+const _decimalPoint = '.';
+const _zeroDigit = '0';
+const _secondsGroup = 1;
+const _fractionGroup = 2;
+final _retrySeconds = RegExp(
+    r'\bretry_after[ \t]{0,3}[:=≈]?[ \t]{0,3}([0-9]{1,6})(?:\.([0-9]{1,6}))?[ \t]{0,3}s\b');
+
+String? safeErrorMessage(Object? source) {
+  if (source is! String) return null;
+  if (source.contains(_webSocketRefusal)) return _webSocketRefusal;
+  final match = _retrySeconds.firstMatch(source);
+  if (match == null) return null;
+  final seconds = int.parse(match.group(_secondsGroup)!);
+  final digits = match.group(_fractionGroup);
+  if (digits == null) return '$_retryPrefix$seconds$_secondsUnit';
+  final fraction = int.parse(digits).toString().padLeft(digits.length, _zeroDigit);
+  return '$_retryPrefix$seconds$_decimalPoint$fraction$_secondsUnit';
+}

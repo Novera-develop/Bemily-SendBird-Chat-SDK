@@ -32,6 +32,104 @@ void registerNetworkCredentialsTests() {
   const denial = '{"error":true,"code":400302,"message":"Access token is not valid."}';
   const markers = [_firstAccessToken, _nextAccessToken, _nextSessionKey,
     _nextNickname, _ackRequestId];
+  const refused = 'was not upgraded to websocket';
+  const retry = 'retry_after≈0.27s';
+  const failure = '$_socketUrl?user=$_userId ($retry) $_ackRequestId';
+  const messageField = 'message';
+  const codeField = 'code';
+  const requestField = 'req_id';
+  const utf8Json = {'content-type': 'application/json; charset=utf-8'};
+  const waitHeader = 'retry-after';
+  const waitSeconds = '2';
+  const cases = <String, String?>{
+    failure: retry,
+    'retry_after: 2s': 'retry_after≈2s',
+    'retry_after=0.000001 s': 'retry_after≈0.000001s',
+    'retry_after≈0.00s': 'retry_after≈0.00s',
+    'retry_after≈-1s': null,
+    'retry_after≈99999999999999999999999s': null,
+    'retry_after≈0.1234567890123456789s': null,
+    'retry_after≈1ms': null,
+    'retry_after≈2sensitive': null,
+    'retry_after≈1e2s': null,
+    'retry_after≈NaNs': null,
+    'retry_after≈1.2.3s': null,
+    'retry_after≈$_ackRequestId': null,
+    _socketUrl: null,
+  };
+  testWidgets('P3 error contract socket rejection', (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+    final rejected = expectLater(fixture.chat.connect(_userId),
+        throwsA(isA<WebSocketFailedException>().having(
+            (e) => e.message == refused, messageField, isTrue)));
+    await _flush(tester);
+    await fixture.sockets.last.error(WebSocketException(
+        '$_socketUrl?user=$_userId $refused $_ackRequestId'));
+    await _flush(tester);
+    await rejected;
+  });
+
+  testWidgets('P3 error contract server command', (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final chat = fixture.chat;
+    fixture.sockets.last.connected = true;
+    final result = expectLater(chat.commandManager.sendCommand(
+        Command(cmd: CommandString.read, requestId: _ackRequestId)),
+        throwsA(isA<SendbirdException>().having(
+            (e) => e.message == retry && e.sendStage == SendStage.afterWrite,
+            messageField, isTrue)));
+    await fixture.sockets.last.data('${CommandString.error}${jsonEncode({
+      requestField: _ackRequestId,
+      codeField: SendbirdError.socketTooManyMessages,
+      messageField: failure,
+    })}');
+    await _flush(tester);
+    await result;
+  });
+
+  test('P3 error contract HTTP body and error stream', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final chat = fixture.chat;
+    chat.chatContext.apiHost = _nextApiHost;
+    for (final entry in cases.entries) {
+      final body = jsonEncode({codeField: SendbirdError.socketTooManyMessages,
+          messageField: entry.key});
+      final client = chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: chat.sessionManager, client: MockClient((_) async =>
+              http.Response(body, HttpStatus.badRequest, headers: utf8Json)));
+      final observed = <bool>[];
+      final subscription = client.errorStreamController!.listen((e) => observed.add(e.message == entry.value));
+      await expectLater(GroupChannelListQuery(chat: chat).next(),
+          throwsA(isA<BadRequestException>().having(
+              (e) => e.message == entry.value, messageField, isTrue)));
+      expect(observed, isNotEmpty);
+      expect(observed, everyElement(isTrue));
+      await subscription.cancel();
+      client.cleanUp();
+    }
+  });
+
+  test('P3 error contract HTTP 429 keeps typed delay', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final chat = fixture.chat;
+    chat.chatContext.apiHost = _nextApiHost;
+    final body = jsonEncode({codeField: SendbirdError.rateLimitExceeded,
+        messageField: failure});
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: chat.sessionManager, client: MockClient((_) async =>
+            http.Response(body, HttpStatus.tooManyRequests,
+                headers: {...utf8Json, waitHeader: waitSeconds})));
+    await expectLater(GroupChannelListQuery(chat: chat).next(),
+        throwsA(isA<RateLimitExceededException>().having(
+            (e) => e.message == retry && e.retryAfter == const Duration(seconds: _two),
+            messageField, isTrue)));
+  });
+
   testWidgets('P3 delivery isolates the temporary header from concurrent lists', (tester) async {
     final fixture = _Fixture();
     addTearDown(fixture.dispose);
