@@ -97,6 +97,26 @@ class _Nf5Harness {
       fixture.sockets.last.data('$command${jsonEncode(payload)}');
 }
 
+class _HeldUploadTransport extends http.BaseClient {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+  bool closed = false;
+  bool moved = false;
+  @override
+  void close() { closed = true; }
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final body = request.finalize();
+    started.complete();
+    await resume.future;
+    await for (final bytes in body) {
+      if (closed) break;
+      moved |= bytes.isNotEmpty;
+    }
+    return http.StreamedResponse(const Stream.empty(), _u5gHttpOk);
+  }
+}
+
 void _registerNf5Tests() {
   const replyPage = 'channels';
   const replyNext = 'next';
@@ -160,6 +180,33 @@ void _registerNf5Tests() {
     expect(before, isFalse);
     expect(returnsOld, isFalse);
     expect(stale, isNull);
+  });
+
+  testWidgets('P3 overlap upload with queued files', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final client = _HeldUploadTransport();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext, sessionManager: h.sessions, client: client);
+    chat.chatContext.uploadSizeLimit = _two;
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+    final callbacks = [_none, _none, _none];
+    var progress = _none;
+    for (var i = _none; i < callbacks.length; i++) {
+      final index = i;
+      channel.sendFileMessage(FileMessageCreateParams.withFileBytes(Uint8List(_one)),
+        handler: (_, __) { callbacks[index]++; },
+        progressHandler: (_, __) { progress++; });
+    }
+    await _flush(tester);
+    expect(client.started.isCompleted, isTrue);
+    expect(chat.apiClient.httpClient.uploadingMultipartRequests.length, _one);
+    await chat.disconnect();
+    await _flush(tester);
+    client.resume.complete();
+    await _flush(tester);
+    expect(callbacks, everyElement(_one));
+    expect(client.moved, isFalse);
+    expect(progress, _none);
   });
 
   for (final reset in _hookModes) {

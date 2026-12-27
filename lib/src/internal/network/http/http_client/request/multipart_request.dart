@@ -14,7 +14,13 @@ class MultipartRequest extends http.MultipartRequest {
 
   final void Function(int bytes, int totalBytes)? onProgress;
 
-  void cancel() => client.close();
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+
+  void cancel() {
+    _cancelled = true;
+    client.close();
+  }
 
   @override
   Future<http.StreamedResponse> send() async {
@@ -49,7 +55,7 @@ class MultipartRequest extends http.MultipartRequest {
   // that will emit the request body.
   @override
   http.ByteStream finalize() {
-    final byteStream = super.finalize();
+    final byteStream = http.ByteStream(super.finalize().takeWhile((_) => !_cancelled));
     if (onProgress == null) return byteStream;
 
     final total = contentLength;

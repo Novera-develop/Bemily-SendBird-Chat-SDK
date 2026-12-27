@@ -32,10 +32,13 @@ class AsyncQueue<T> {
 
     final completer = _completerMap.remove(hashCode);
     if (completer != null && !completer.isCompleted) {
-      if (_currentOperation?.onCancel != null) {
-        _currentOperation?.onCancel!();
-      }
+      final current = _currentOperation;
+      final task = current?.hashCode == hashCode
+          ? current!
+          : _operationQueue.firstWhere((operation) => operation.hashCode == hashCode);
+      _operationQueue.remove(task);
       completer.complete();
+      task.onCancel?.call();
       return true;
     }
     return false;
@@ -96,10 +99,11 @@ class AsyncQueue<T> {
   void cleanUp() {
     sbLog.d(StackTrace.current);
 
-    for (final operation in _operationQueue) {
+    final current = _currentOperation;
+    if (current != null) cancel(current.hashCode);
+    for (final operation in _operationQueue.toList()) {
       cancel(operation.hashCode);
     }
-    _operationQueue.removeWhere((element) => true);
     _currentOperation = null;
     _isScheduled = false;
   }

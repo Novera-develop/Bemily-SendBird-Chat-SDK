@@ -48,6 +48,7 @@ class HttpClient {
   final StatManager? _statManager;
 
   late http.Client _client;
+  final http.Client? _injectedClient;
 
   HttpClient({
     required ChatContext chatContext,
@@ -56,6 +57,7 @@ class HttpClient {
     http.Client? client,
   })  : _chatContext = chatContext,
         _sessionManager = sessionManager,
+        _injectedClient = client,
         _statManager = statManager {
     if (client != null) {
       _client = client;
@@ -103,7 +105,8 @@ class HttpClient {
   }
 
   Future<http.Response> _sendMultipartRequest(MultipartRequest request) async {
-    return await http.Response.fromStream(await _client.send(request));
+    final response = await (_injectedClient?.send(request) ?? request.send());
+    return http.Response.fromStream(response);
   }
 
   Future<http.Response> _send(
@@ -395,10 +398,11 @@ class HttpClient {
       }
       res = await _sendMultipartRequest(request);
     } catch (e) {
-      if (e is http.ClientException) {
+      if (e is http.ClientException && !request.cancelled) {
         await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
         _chatContext.checkAccount(account);
+        if (request.cancelled) throw OperationCanceledException();
         final retryRequest = _createMultipartRequest(
           method: method,
           uri: uri,
@@ -424,6 +428,7 @@ class HttpClient {
       await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
       _chatContext.checkAccount(account);
+      if (request.cancelled) throw OperationCanceledException();
       final secondRequest = _createMultipartRequest(
         method: method,
         uri: uri,
