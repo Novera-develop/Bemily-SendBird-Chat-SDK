@@ -8,10 +8,12 @@ import 'package:sendbird_chat_sdk/src/internal/db/schema/message/c_user_message.
 import 'package:sendbird_chat_sdk/src/internal/db/schema/user/c_user.dart';
 import 'package:sendbird_chat_sdk/src/internal/db/schema/login/c_login.dart';
 
+import 'package:encrypt/encrypt.dart' as legacy;
 import 'package:fake_async/fake_async.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart' hide EventDispatcher;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -68,6 +70,7 @@ void main() {
   _registerBackgroundRecoveryTests();
   _registerSessionOwnershipTests();
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     await SharedPreferences.getInstance();
     await SendbirdChat().init(appId: _appId,

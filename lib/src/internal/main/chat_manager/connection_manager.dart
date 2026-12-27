@@ -649,6 +649,8 @@ class ConnectionManager {
       chat.apiClient.cleanUp();
 
       if (logout) {
+        await chat.sessionManager.setSessionKey(null);
+        if (supersededBackgroundClose()) return;
         await chat.eventDispatcher.onLogout();
         if (supersededBackgroundClose()) return;
 
@@ -828,7 +830,8 @@ class ConnectionManager {
   Future<void> _reconnect({required bool Function() canStart}) async {
     final socket = _socketIdentity;
     // ===== Reconnect =====
-    final sessionKey = await chat.sessionManager.getSessionKey();
+    final sessionKey = _retryWithoutSessionKey && chat.chatContext.sessionKey == null
+        ? null : await chat.sessionManager.getSessionKey();
     if (!canStart() || !_isSocketStartCurrent(socket)) return;
     final params = {
       if (sessionKey == null) 'user_id': chat.chatContext.currentUserId,

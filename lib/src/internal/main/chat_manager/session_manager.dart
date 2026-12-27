@@ -4,14 +4,16 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:encrypt/encrypt.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/app_session_key_update_request.dart';
+import 'package:sendbird_chat_sdk/src/public/main/chat/sendbird_chat_options.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
 import 'package:sendbird_chat_sdk/src/public/main/handler/session_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 class _AccessTokenRequesterImpl extends AccessTokenRequester {
   final SessionManager _sessionManager;
@@ -47,6 +49,25 @@ class _SessionRefresh {
   final completers = <Completer<void>>[];
 }
 
+class _SecureSessionKeyStore implements SessionKeyStore {
+  const _SecureSessionKeyStore();
+
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+  );
+
+  @override
+  Future<String?> read(String path) => _storage.read(key: path);
+
+  @override
+  Future<void> write(String path, String value) =>
+      _storage.write(key: path, value: value);
+
+  @override
+  Future<void> delete(String path) => _storage.delete(key: path);
+}
+
 class SessionManager {
   late String _userIdKeyPath;
   late String _sessionKeyPath;
@@ -61,11 +82,21 @@ class SessionManager {
   static const _credentialRenotifyCooldown = Duration(seconds: 30);
   _SessionRefresh? _refresh;
   Object _keyWriteIdentity = Object();
+  static const _ownerField = 'owner';
+  static const _versionField = 'version';
+  static const _versionSuffix = '.version';
+  static const _storageTimeout = Duration(seconds: 2);
+  final SessionKeyStore _store;
+  Future<void> _pending = Future.value();
+  String? _savedOwner;
+  String? _savedKey;
 
   final Chat _chat;
   late AccessTokenRequester accessTokenRequester;
 
-  SessionManager({required Chat chat}) : _chat = chat {
+  SessionManager({required Chat chat})
+      : _chat = chat,
+        _store = chat.chatContext.options.sessionKeyStore ?? const _SecureSessionKeyStore() {
     // Use appId to support multi-instance
     final appId = chat.chatContext.appId;
     _userIdKeyPath = 'com.sendbird.chat.user_id_$appId';
@@ -74,13 +105,33 @@ class SessionManager {
   }
 
   // Set a `sessionKey` that will be used for SDK globally
-  // This method will also encrypt this key and store in prefs
   Future<void> setSessionKey(String? sessionKey) async {
     sbLog.d(StackTrace.current);
 
-    final write = _keyWriteIdentity = Object();
     _chat.chatContext.sessionKey = sessionKey;
-    await _encryptSessionKey(sessionKey, write);
+    final userId = _chat.chatContext.currentUserId;
+    final write = _keyWriteIdentity = Object();
+    if (sessionKey != null && _savedKey == sessionKey && _savedOwner == userId) return;
+    _savedKey = null;
+    _savedOwner = null;
+    if (userId == null && sessionKey != null) return;
+    await _enqueue(() async {
+      if (!identical(write, _keyWriteIdentity)) return null;
+      final prefs = await SharedPreferences.getInstance();
+      if (!identical(write, _keyWriteIdentity)) return null;
+      await _removeLegacy(prefs);
+      if (sessionKey == null) {
+        await prefs.remove(_versionPath);
+        await _store.delete(_sessionKeyPath).timeout(_storageTimeout);
+      } else {
+        await _save(prefs, userId!, sessionKey);
+        if (identical(write, _keyWriteIdentity)) {
+          _savedOwner = userId;
+          _savedKey = sessionKey;
+        }
+      }
+      return null;
+    });
   }
 
   // [cache] false returns the (in-memory or decrypted) session key WITHOUT caching
@@ -99,8 +150,11 @@ class SessionManager {
     final socket = _chat.connectionManager.socketIdentity;
     final login = _chat.chatContext.loginCompleter;
     final userId = _chat.chatContext.currentUserId;
-    final decryptedSessionKey = await _decryptSessionKey();
-    if (!identical(socket, _chat.connectionManager.socketIdentity) ||
+    if (userId == null) return null;
+    final write = _keyWriteIdentity;
+    final decryptedSessionKey = await _enqueue(() => _restore(userId));
+    if (!identical(write, _keyWriteIdentity) ||
+        !identical(socket, _chat.connectionManager.socketIdentity) ||
         !identical(login, _chat.chatContext.loginCompleter) ||
         userId != _chat.chatContext.currentUserId) return null;
     if (cache) {
@@ -113,6 +167,7 @@ class SessionManager {
   // Recommend to set your own path to store this path for security purpose
   void setSessionKeyPath(String path) {
     sbLog.d(StackTrace.current, 'path: $path');
+    _savedKey = null;
     _sessionKeyPath = path;
   }
 
@@ -279,70 +334,65 @@ class SessionManager {
     if (refresh != null) _discardRefresh(refresh);
   }
 
-  Future<void> _encryptSessionKey(String? sessionKey, Object write) async {
-    final userId = _chat.chatContext.currentUserId;
-    if (userId == null) {
-      return; // Check tempSessionKey in markAsDelivered()
-    }
+  String get _versionPath => '$_sessionKeyPath$_versionSuffix';
 
-    final prefs = await SharedPreferences.getInstance();
-    if (userId != _chat.chatContext.currentUserId ||
-        sessionKey != _chat.chatContext.sessionKey ||
-        !identical(write, _keyWriteIdentity)) return;
-
-    if (sessionKey == null) {
-      prefs.remove(_userIdKeyPath);
-      prefs.remove(_sessionKeyPath);
-      return;
-    }
-
-    List<int> userId24Data = [];
-    final userIdData = utf8.encode(userId);
-    const dataLength = 24;
-    if (userIdData.length >= dataLength) {
-      userId24Data.addAll(userIdData.sublist(0, dataLength));
-    } else {
-      final randomStringData =
-          utf8.encode(getRandomString(dataLength - userIdData.length));
-      userId24Data
-        ..addAll(userIdData)
-        ..addAll(randomStringData);
-    }
-
-    String base64UserId = base64.encode(userId24Data);
-    if (base64UserId.length > 16) {
-      base64UserId = base64UserId.substring(0, 16);
-    }
-    prefs.setString(_userIdKeyPath, base64UserId);
-
-    final key = Key.fromUtf8(base64UserId);
-    final iv = IV.fromUtf8(base64UserId);
-    final encrypter = Encrypter(AES(key));
-    final encryptedData = encrypter.encrypt(sessionKey, iv: iv);
-    prefs.setString(_sessionKeyPath, encryptedData.base64);
+  Future<String?> _enqueue(Future<String?> Function() operation) {
+    final result = _pending.then((_) => operation()).onError<Object>((_, __) => null);
+    _pending = result.then<void>((_) {});
+    return result.timeout(_storageTimeout, onTimeout: () => null);
   }
 
-  Future<String?> _decryptSessionKey() async {
+  Future<void> _removeLegacy(SharedPreferences prefs) async {
+    if (prefs.containsKey(_userIdKeyPath)) await prefs.remove(_userIdKeyPath);
+    if (prefs.containsKey(_sessionKeyPath)) await prefs.remove(_sessionKeyPath);
+  }
+
+  Future<void> _save(SharedPreferences prefs, String userId, String value) async {
+    final version = const Uuid().v4();
+    await prefs.setString(_versionPath, version);
+    await _store.write(_sessionKeyPath, jsonEncode({
+      _ownerField: userId, _versionField: version, _keyField: value,
+    })).timeout(_storageTimeout);
+  }
+
+  Future<String?> _restore(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    final encryptedUserId = prefs.getString(_userIdKeyPath);
-
-    if (encryptedUserId == null) {
-      return null;
+    try {
+      final version = prefs.getString(_versionPath);
+      if (version != null) {
+        final stored = await _store.read(_sessionKeyPath).timeout(_storageTimeout);
+        if (stored == null) return null;
+        final record = jsonDecode(stored) as Map<String, dynamic>;
+        if (record[_ownerField] != userId || record[_versionField] != version) {
+          return null;
+        }
+        return record[_keyField] as String?;
+      }
+      final legacy = _decryptSessionKey(prefs, userId);
+      if (legacy == null) return null;
+      await _save(prefs, userId, legacy);
+      return legacy;
+    } finally {
+      await _removeLegacy(prefs);
     }
+  }
 
+  String? _decryptSessionKey(SharedPreferences prefs, String userId) {
+    final encryptedUserId = prefs.getString(_userIdKeyPath);
+    final encryptedSessionKey = prefs.getString(_sessionKeyPath);
+    if (encryptedUserId == null || encryptedSessionKey == null) return null;
+    final prefix = base64.decode(encryptedUserId);
+    final owner = utf8.encode(userId);
+    const start = 0;
+    for (var i = start; i < prefix.length && i < owner.length; i++) {
+      if (prefix[i] != owner[i]) return null;
+    }
     final key = Key.fromUtf8(encryptedUserId);
     final iv = IV.fromUtf8(encryptedUserId);
     final encrypter = Encrypter(AES(key));
-    final encryptedSessionKey = prefs.getString(_sessionKeyPath);
-
-    if (encryptedSessionKey == null) {
-      return null;
-    }
-
     return encrypter.decrypt(Encrypted.fromBase64(encryptedSessionKey), iv: iv);
   }
 
-  // Applies refreshed session payload and reconnect if necessary
   Future<void> _applyRefreshedSessionKey(Map<String, dynamic> payload,
       _SessionRefresh refresh) async {
     if (!_isCurrent(refresh)) {

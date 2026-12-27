@@ -3,6 +3,31 @@ part of 'network_path_reconnect_test.dart';
 const _nf5PrefsKey = 'com.sendbird.chat.session_key_$_appId';
 const _nf5PrefsUser = 'com.sendbird.chat.user_id_$_appId';
 
+class _MemoryKeys implements SessionKeyStore {
+  final values = <String, String>{};
+  int reads = _none;
+  bool failRead = false;
+  Completer<void>? writeGate;
+
+  @override
+  Future<String?> read(String path) async {
+    reads++;
+    if (failRead) throw StateError(_cacheSessionStage);
+    return values[path];
+  }
+
+  @override
+  Future<void> write(String path, String value) async {
+    if (writeGate != null) await writeGate!.future;
+    values[path] = value;
+  }
+
+  @override
+  Future<void> delete(String path) async {
+    values.remove(path);
+  }
+}
+
 class _Nf5Collections extends CollectionManager {
   _Nf5Collections(Chat chat) : super(chat: chat);
   final gate = Completer<void>();
@@ -21,8 +46,11 @@ class _Nf5Harness {
   final api = _Nf2SessionApi();
   final handler = _Nf2SessionHandler();
   final connectionHandler = _Nf5ConnectionHandler();
+  _MemoryKeys get keys => fixture.chat.chatContext.options.sessionKeyStore as _MemoryKeys;
   _Nf5Harness(WidgetTester tester)
-      : fixture = _Fixture(wallClock: tester.binding.clock.now) {
+      : fixture = _Fixture(wallClock: tester.binding.clock.now,
+            chat: Chat(appId: _appId, options: SendbirdChatOptions(
+                useCollectionCaching: false, sessionKeyStore: _MemoryKeys()))) {
     connectionHandler.currentUser = () => fixture.chat.chatContext.currentUserId;
     addTearDown(fixture.dispose);
     fixture.chat.chatContext.apiHost = _nextApiHost;
@@ -47,6 +75,99 @@ class _Nf5Harness {
 }
 
 void _registerNf5Tests() {
+  testWidgets('P3 saving a session leaves no preferences copy', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+    expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+  });
+
+  testWidgets('P3 legacy restore migrates once and removes both entries', (tester) async {
+    final h = _Nf5Harness(tester);
+    final prefs = await SharedPreferences.getInstance();
+    const prefixLength = 16;
+    final prefix = base64.encode(utf8.encode(_userId)).substring(_none, prefixLength);
+    final cipher = legacy.Encrypter(legacy.AES(legacy.Key.fromUtf8(prefix)));
+    await prefs.setString(_nf5PrefsUser, prefix);
+    await prefs.setString(_nf5PrefsKey,
+        cipher.encrypt(_nextSessionKey, iv: legacy.IV.fromUtf8(prefix)).base64);
+    h.fixture.chat.chatContext.sessionKey = null;
+    expect(await h.sessions.getSessionKey(cache: false), _nextSessionKey);
+    expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+    expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+    expect(h.keys.values.containsKey(_nf5PrefsKey), isTrue);
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+    await h.sessions.setSessionKey(null);
+    expect(await h.sessions.getSessionKey(), isNull);
+    expect(h.keys.values, isEmpty);
+  });
+
+  testWidgets('P3 default secure store rejects a key from a previous installation',
+      (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final sessions = SessionManager(chat: fixture.chat);
+    await sessions.setSessionKey(_nextSessionKey);
+    fixture.chat.chatContext.sessionKey = null;
+    expect(await sessions.getSessionKey(cache: false), _nextSessionKey);
+    SharedPreferences.setMockInitialValues({});
+    expect(await sessions.getSessionKey(), isNull);
+  });
+
+  testWidgets('P3 cold restore reads once and warm reconnect uses memory', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    expect(h.keys.reads, _none);
+    h.fixture.chat.chatContext.sessionKey = null;
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+    expect(h.keys.reads, _one);
+    h.fixture.chat.chatContext
+      ..sessionKey = null
+      ..currentUserId = _cachedUserId;
+    expect(await h.sessions.getSessionKey(), isNull);
+  });
+
+  testWidgets('P3 cache login retries with token when secure read fails', (tester) async {
+    final h = _Nf5Harness(tester);
+    final fixture = h.fixture;
+    final storage = _RecoveryDB(fixture.chat, _cacheSessionStage);
+    fixture.chat.dbManager = _RecoveryManager(fixture.chat, storage);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    fixture.chat.chatContext
+      ..sessionKey = null
+      ..accessToken = _firstAccessToken;
+    h.keys.failRead = true;
+    fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+    final pending = fixture.chat.connect(_userId, accessToken: _firstAccessToken);
+    await _flush(tester);
+    fixture.sockets.last.failConnect(WebSocketFailedException());
+    await _flush(tester);
+    expect(await pending, same(storage.user));
+    expect(fixture.starts, _two);
+    expect(fixture.sockets.last.loginAccessToken, _firstAccessToken);
+    expect(fixture.sockets.last.loginSessionKey, isNull);
+    expect(h.keys.reads, _one);
+    await fixture.sockets.last.login();
+    await _flush(tester);
+    expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+  });
+
+  testWidgets('P3 logout waits behind a pending key write', (tester) async {
+    final h = _Nf5Harness(tester);
+    h.keys.writeGate = Completer<void>();
+    final write = h.sessions.setSessionKey(_nextSessionKey);
+    await _flush(tester);
+    final logout = h.fixture.chat.disconnect();
+    await _flush(tester);
+    h.keys.writeGate!.complete();
+    await write;
+    await logout;
+    await _flush(tester);
+    expect(h.keys.values, isEmpty);
+  });
+
   _registerU5Tests();
   _registerU5gTests();
   _registerNf5Matrix();
@@ -160,7 +281,7 @@ void _registerNf5Tests() {
       await h.login(tester);
       await h.sessions.setSessionKey(_userId);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString(_nf5PrefsKey), isNotNull);
+      expect(h.keys.values.containsKey(_nf5PrefsKey), isTrue);
       await h.packet(_nf4SessionCommand, {_nf4ReasonField: SendbirdError.accessTokenRevoked});
       if (replaceKey) await h.sessions.setSessionKey(_nextSessionKey);
       await _flush(tester);
@@ -168,6 +289,7 @@ void _registerNf5Tests() {
         h.fixture.chat.chatContext.sessionKey = null;
         expect(await h.sessions.getSessionKey(), _nextSessionKey);
       } else {
+        expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
         expect(prefs.getString(_nf5PrefsKey), isNull);
         expect(prefs.getString(_nf5PrefsUser), isNull);
         expect(await h.sessions.getSessionKey(), isNull);
@@ -440,6 +562,7 @@ void _registerNf5Matrix() {
         }
         final prefs = await SharedPreferences.getInstance();
         if (context.sessionKey == null) {
+          expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
           expect(prefs.getString(_nf5PrefsKey), isNull);
         } else {
           final memory = context.sessionKey;
@@ -1342,6 +1465,7 @@ void _registerNf6Continuations() {
           chat.chatContext.sessionKey = null;
           expect(await chat.sessionManager.getSessionKey(), key);
         } else {
+          expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
           expect((await SharedPreferences.getInstance()).getString(_nf5PrefsKey), isNull);
         }
       });

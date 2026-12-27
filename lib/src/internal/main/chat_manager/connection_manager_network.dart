@@ -47,6 +47,12 @@ extension _NetworkConnection on ConnectionManager {
               chat.chatContext.loginCompleter = null;
 
               if (chat.chatContext.isChatConnected) {
+                if (chat.chatContext.sessionKey == null &&
+                    chat.chatContext.accessToken?.isNotEmpty == true) {
+                  _replaceTransport();
+                  _retryWithoutSessionKey = true;
+                  _preserveRecoverySession = true;
+                }
                 await chat.connectionManager.reconnect(reset: true);
               }
               return;
