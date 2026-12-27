@@ -65,6 +65,8 @@ class ApiClient {
   }
 
   Future<T> _send<T>(ApiRequest request) async {
+    final context = _httpClient.chatContext;
+    final account = context.accountIdentity;
     requestObserverForTest?.call(request);
 
     if (throwExceptionForTest) {
@@ -154,7 +156,9 @@ class ApiClient {
           break;
       }
 
+      context.checkAccount(account);
       final res = await request.response(json);
+      context.checkAccount(account);
 
       _statManager?.endApiResultStat(
         endpoint: uri.toString(),

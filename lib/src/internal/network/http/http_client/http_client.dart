@@ -174,6 +174,7 @@ class HttpClient {
     Map<String, String>? headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers ?? {});
 
@@ -185,7 +186,8 @@ class HttpClient {
         () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
 
     http.Response res = await _send(HttpMethod.get, uri, headers: allHeaders);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.get, uri, headers: allHeaders);
     }
@@ -212,6 +214,7 @@ class HttpClient {
     bool? isAuthenticateFeed,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders(isAuthenticateFeed: isAuthenticateFeed);
     allHeaders.addAll(headers);
 
@@ -224,7 +227,8 @@ class HttpClient {
 
     http.Response res =
         await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
     }
@@ -249,6 +253,7 @@ class HttpClient {
     Map<String, String> headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -261,7 +266,8 @@ class HttpClient {
 
     http.Response res =
         await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
     }
@@ -286,6 +292,7 @@ class HttpClient {
     Map<String, String> headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -298,7 +305,8 @@ class HttpClient {
 
     http.Response res =
         await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res =
           await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
@@ -373,6 +381,7 @@ class HttpClient {
     Map<String, String>? headers,
     ProgressHandler? progressHandler,
   }) async {
+    final account = _chatContext.accountIdentity;
     final request = _createMultipartRequest(
       method: method,
       uri: uri,
@@ -395,6 +404,7 @@ class HttpClient {
       if (e is http.ClientException) {
         await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
+        _chatContext.checkAccount(account);
         final retryRequest = _createMultipartRequest(
           method: method,
           uri: uri,
@@ -415,9 +425,10 @@ class HttpClient {
       rethrow;
     }
 
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, account)) {
       await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
+      _chatContext.checkAccount(account);
       final secondRequest = _createMultipartRequest(
         method: method,
         uri: uri,
@@ -568,8 +579,9 @@ class HttpClient {
     );
   }
 
-  Future<bool> _checkSessionKeyExpired(http.Response response,
+  Future<bool> _checkSessionKeyExpired(http.Response response, Object account,
       [bool allowSessionKeyRefresh = true]) async {
+    _chatContext.checkAccount(account);
     dynamic body;
 
     try {

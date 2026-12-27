@@ -64,6 +64,69 @@ void registerNetworkCredentialsTests() {
     });
   }
 
+  testWidgets('P3 owner drops old pending list and unread data', (tester) async {
+    const channels = 'channels';
+    const unread = 'unread_message_count';
+    const next = 'next';
+    const timestamp = 'ts';
+    const end = '';
+    final fixture = _Fixture();
+    final chat = fixture.chat;
+    final requestStarted = Completer<void>();
+    final response = Completer<http.Response>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: chat.sessionManager, client: MockClient((request) async {
+      requestStarted.complete();
+      return response.future;
+    }));
+    final pending = GroupChannelListQuery(chat: chat).next();
+    await requestStarted.future;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await fixture.sockets.last.data('$_loginCommand${jsonEncode({
+      ..._loginPayload, _userIdField: _cachedUserId, _sessionKeyField: _nextSessionKey,
+    })}');
+    await _flush(tester);
+    expect((await login).userId == _cachedUserId, isTrue);
+    final trace = audit.Trace(_appId, _cachedUserId, FakeAsync());
+    final isar = audit.CounterIsar(trace);
+    chat.dbManager = audit.DbPort(chat: chat, trace: trace, isar: isar);
+    chat.chatContext.unreadMessageCountInfo.all = _two;
+    final cancelled = expectLater(pending, throwsA(isA<ConnectionCanceledException>()));
+    response.complete(http.Response(jsonEncode({
+      channels: [{...audit.channelJson(audit.A.room), unread: _one}],
+      next: end, timestamp: _one,
+    }), _u5gHttpOk));
+    await _flush(tester);
+    await cancelled;
+    expect(chat.channelCache.find<GroupChannel>(channelKey: audit.A.room), isNull);
+    expect(isar.channels, isEmpty);
+    expect(chat.chatContext.unreadMessageCountInfo.all, _two);
+    fixture.dispose();
+  });
+
+  testWidgets('P3 owner drops a previous total unread count after switching back', (tester) async {
+    const reply = '{"unread_count":1}';
+    final fixture = _Fixture();
+    final chat = fixture.chat;
+    final started = Completer<void>();
+    final gate = Completer<void>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: chat.sessionManager, client: MockClient((request) async {
+      started.complete();
+      await gate.future;
+      return http.Response(reply, _u5gHttpOk);
+    }));
+    final pending = chat.getTotalUnreadMessageCount();
+    await started.future;
+    for (final target in [_cachedUserId, _userId]) {
+      fixture.connection.setLoginInfo(fromWebSocket: false, userId: target);
+    }
+    gate.complete();
+    await expectLater(pending, throwsA(isA<ConnectionCanceledException>()));
+    fixture.dispose();
+  });
+
   _registerCredentialRaceTests();
   for (final phase in _connectionPhases) {
     for (final nickname in <String?>[null, _nextNickname]) {

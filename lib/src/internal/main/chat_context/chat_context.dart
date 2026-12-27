@@ -8,6 +8,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
 import 'package:sendbird_chat_sdk/src/public/main/chat/sendbird_chat_options.dart';
+import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/model/info/app_info.dart';
 
 enum Service {
@@ -123,6 +124,13 @@ class ChatContext {
     return (services.contains(Service.feed));
   }
 
+  Object _accountIdentity = Object();
+  Object get accountIdentity => _accountIdentity;
+
+  void checkAccount(Object identity) {
+    if (!identical(identity, _accountIdentity)) throw ConnectionCanceledException();
+  }
+
   void selectUser(String userId) {
     if (currentUserId == userId) return;
     if (currentUserId != null || currentUser != null || sessionKey != null) {
@@ -132,6 +140,7 @@ class ChatContext {
   }
 
   void _clearAccount() {
+    _accountIdentity = Object();
     currentUser = null;
     currentUserId = null;
     nickname = null;
