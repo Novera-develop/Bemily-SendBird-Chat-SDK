@@ -858,7 +858,7 @@ class ConnectionManager {
       reconnectTimer = null;
     }, (e, s) {
       if (!isCallbackCurrent(socket) || !_isAttemptCurrent) return;
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _failAttempt(e);
 
       if (e is SendbirdException) {
@@ -871,7 +871,7 @@ class ConnectionManager {
           connectionId: chat.chatContext.reconnectTask?.id ?? const Uuid().v4(),
         );
       } else {
-        final exception = WebSocketFailedException(message: e.toString());
+        final exception = WebSocketFailedException();
 
         chat.statManager.endWsConnectStat(
           hostUrl: url,

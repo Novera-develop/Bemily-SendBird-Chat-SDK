@@ -207,7 +207,7 @@ class SendbirdChat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
     return _chat.getMyGroupChannelChangeLogs(params,
         token: token, timestamp: timestamp);
   }
@@ -219,7 +219,7 @@ class SendbirdChat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
     return _chat.getMyFeedChannelChangeLogs(params,
         token: token, timestamp: timestamp);
   }
@@ -242,7 +242,7 @@ class SendbirdChat {
   /// [data] is the payload data from the push.
   /// Delivery receipt is a premium feature.
   Future<void> markAsDelivered({required Map<String, dynamic> data}) async {
-    sbLog.i(StackTrace.current, 'data: $data');
+    sbLog.i(StackTrace.current);
     await _chat.markAsDelivered(data: data);
   }
 

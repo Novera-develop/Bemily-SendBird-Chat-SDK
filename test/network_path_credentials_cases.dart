@@ -20,6 +20,80 @@ const _loginBarriers = [_beforeSessionWrite, _beforeLoginCompletion];
 const _loginTimeout = Duration(seconds: SendbirdChatOptions.defaultConnectionTimeout);
 
 void registerNetworkCredentialsTests() {
+  const deliveryPage = '{"channels":[],"next":"","ts":1}';
+  const deliveryMethod = 'PUT';
+  const deliveryField = 'sendbird';
+  const deliveryPayload = {
+    'app_id': _appId, 'created_at': _one,
+    'recipient': {'id': _cachedUserId},
+    'channel': {'channel_url': _retainedChannel},
+    'session_key': {_sessionKeyField: _ackRequestId},
+  };
+  const denial = '{"error":true,"code":400302,"message":"Access token is not valid."}';
+  const markers = [_firstAccessToken, _nextAccessToken, _nextSessionKey,
+    _nextNickname, _ackRequestId];
+  for (final level in [LogLevel.error, LogLevel.info]) {
+    testWidgets('P3 log safety $level', (tester) async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final chat = fixture.chat;
+      final failed = level == LogLevel.error;
+      chat.setLogLevel(level);
+      addTearDown(() => chat.setLogLevel(LogLevel.none));
+      var logged = false;
+      var exposed = false;
+      var requests = _none;
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: chat.sessionManager, client: MockClient((request) async {
+        if (!failed && requests == _none) expect(request.method, deliveryMethod);
+        requests++;
+        return failed ? http.Response(denial, _u5gHttpBadRequest, request: request)
+            : http.Response(deliveryPage, _u5gHttpOk);
+      }));
+      await runZoned(() async {
+        chat.chatContext.accessToken = _firstAccessToken;
+        if (failed) {
+          final offline = _Fixture();
+          addTearDown(offline.dispose);
+          offline.connection.changeState(DisconnectedState(chat: offline.chat));
+          final rejected = expectLater(offline.chat.connect(_userId,
+              accessToken: _firstAccessToken), throwsA(isA<WebSocketFailedException>()));
+          await _flush(tester);
+          offline.sockets.last.failConnect(WebSocketFailedException());
+          await _flush(tester);
+          expect(offline.connection.isDisconnected(), isTrue);
+          await rejected;
+        }
+        final connected = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+        await _flush(tester);
+        await fixture.sockets.last.data('$_loginCommand${jsonEncode({
+          ..._loginPayload, _userIdField: _cachedUserId, _nicknameField: _nextNickname,
+          _sessionKeyField: _nextSessionKey,
+        })}');
+        await _flush(tester);
+        expect(fixture.connection.isConnected(), isTrue);
+        await connected;
+        if (failed) {
+          await expectLater(GroupChannelListQuery(chat: chat).next(),
+              throwsA(isA<BadRequestException>()));
+          fixture.sockets.last.closed();
+          await _flush(tester);
+        } else {
+          await chat.markAsDelivered(data: {deliveryField: jsonEncode(deliveryPayload)});
+          await GroupChannelListQuery(chat: chat).next();
+        }
+        await chat.disconnect();
+        await _flush(tester);
+      }, zoneSpecification: ZoneSpecification(print: (_, __, ___, line) {
+        logged = true;
+        exposed |= markers.any(line.contains);
+      }));
+      expect(requests, failed ? _one : _two);
+      expect(logged, isTrue);
+      expect(exposed, isFalse);
+    });
+  }
+
   const emptyPage = '{"channels":[],"next":"","ts":1}';
   for (final sameAccount in _cacheModes) {
     testWidgets('P3 owner during login sameAccount=$sameAccount', (tester) async {

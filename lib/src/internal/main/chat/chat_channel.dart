@@ -20,7 +20,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<GroupChannelChangeLogs>(
         GroupChannelChangeLogsGetRequest(this, params,
@@ -34,7 +34,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<FeedChannelChangeLogs>(
         FeedChannelChangeLogsGetRequest(this, params,
@@ -81,7 +81,7 @@ extension ChatChannel on Chat {
   }
 
   Future<void> markAsDelivered({required Map<String, dynamic> data}) async {
-    sbLog.i(StackTrace.current, 'data: $data');
+    sbLog.i(StackTrace.current);
 
     Map<String, dynamic>? sendbird =
         data['sendbird'] != null ? jsonDecode(data['sendbird']) : null;
