@@ -13,7 +13,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager
 import 'package:sendbird_chat_sdk/src/internal/main/extensions/extensions.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/multipart_request.dart';
 import 'package:sendbird_chat_sdk/src/public/core/channel/base_channel/base_channel.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
@@ -463,7 +463,7 @@ class HttpClient {
     final code = body is Map ? body['code'] as int? : null;
     return RateLimitExceededException(
       code: code,
-      message: safeErrorMessage(body is Map ? body['message'] : response.body),
+      message: safeErrorMessage(body is Map ? body['message'] : body),
       httpStatusCode: response.statusCode,
       retryAfter: parseRateLimitRetryAfter(response.headers),
     );
@@ -471,14 +471,16 @@ class HttpClient {
 
   Future<dynamic> _response(http.Response response) async {
     dynamic body;
+    String? text;
 
     try {
-      body = jsonDecode(response.body.toString());
+      text = response.body;
+      body = jsonDecode(text);
     } catch (e) {
       sbLog.e(StackTrace.current);
       if (response.statusCode == _httpStatusTooManyRequests) {
         // 본문이 JSON 이 아니어도 429 는 typed 예외로 전달한다.
-        throw _rateLimitException(response, null);
+        throw _rateLimitException(response, text);
       }
       throw MalformedDataException();
     }
@@ -490,7 +492,7 @@ class HttpClient {
     final logFunc = hasErrorCode ? sbLog.e : sbLog.d;
     logFunc(StackTrace.current);
 
-    if (hasErrorCode) {
+    if (hasErrorCode && body is Map) {
       final err = SendbirdException(code: body['code'], message: message);
       errorStreamController?.sink.add(err);
     }
@@ -545,7 +547,7 @@ class HttpClient {
       return false; // throw MalformedDataException();
     }
 
-    if (response.statusCode >= 400 && response.statusCode < 500) {
+    if (body is Map && response.statusCode >= 400 && response.statusCode < 500) {
       final err =
           SendbirdException(code: body['code'], message: safeErrorMessage(body['message']));
       errorStreamController?.sink.add(err);

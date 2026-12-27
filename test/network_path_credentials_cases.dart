@@ -113,6 +113,33 @@ void registerNetworkCredentialsTests() {
     }
   });
 
+  const invalidUtf8 = [0xff];
+  const overlap = 'retry_after≈0.900300s';
+  const longWait = 'retry_after≈400111s';
+  void checkRateLimit(String label, List<int> bytes, String? expected) {
+    test('P3 error contract HTTP 429 $label', () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final chat = fixture.chat;
+      chat.chatContext.apiHost = _nextApiHost;
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: chat.sessionManager, client: MockClient((_) async =>
+              http.Response.bytes(bytes, HttpStatus.tooManyRequests,
+                  headers: {...utf8Json, waitHeader: waitSeconds})));
+      await expectLater(GroupChannelListQuery(chat: chat).next(),
+          throwsA(isA<RateLimitExceededException>().having(
+              (e) => e.message == expected &&
+                  e.retryAfter == const Duration(seconds: _two) &&
+                  (expected == null || !e.toString().contains(expected)),
+              messageField, isTrue)));
+    });
+  }
+
+  checkRateLimit('invalid UTF-8', invalidUtf8, null);
+  checkRateLimit('plain text', utf8.encode(failure), retry);
+  checkRateLimit('fractional seconds', utf8.encode(overlap), overlap);
+  checkRateLimit('whole seconds', utf8.encode(longWait), longWait);
+
   test('P3 error contract HTTP 429 keeps typed delay', () async {
     final fixture = _Fixture();
     addTearDown(fixture.dispose);

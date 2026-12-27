@@ -65,7 +65,7 @@ extension _NetworkConnection on ConnectionManager {
             }
           }
         } else {
-          final exception = WebSocketFailedException(message: safeErrorMessage(e.toString()));
+          final exception = WebSocketFailedException(message: safeErrorMessage(e));
 
           chat.statManager.endWsConnectStat(
             hostUrl: url,
@@ -333,7 +333,7 @@ extension _NetworkConnection on ConnectionManager {
   Future<void> _onWebSocketError(Object e) async {
     if (!isCallbackCurrent(callbackSocket)) return;
     _callbackSdkAttempt?.closed(error: e);
-    final message = safeErrorMessage(e.toString());
+    final message = safeErrorMessage(e);
     _failPendingLogin(WebSocketFailedException(
         message: message, sendStage: SendStage.afterWrite));
     // Immediately fail pending ACK completers so messages go to auto-resend
