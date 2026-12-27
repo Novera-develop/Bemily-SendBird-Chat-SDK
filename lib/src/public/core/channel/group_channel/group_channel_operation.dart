@@ -72,8 +72,8 @@ extension GroupChannelOperation on GroupChannel {
     if (chat.commandManager.messageOffsetTsCompleterMap[channelUrl] != null) {
       return;
     }
-    chat.commandManager.messageOffsetTsCompleterMap[channelUrl] =
-        Completer<int?>();
+    final pendingOffset = Completer<int?>();
+    chat.commandManager.messageOffsetTsCompleterMap[channelUrl] = pendingOffset;
 
     try {
       bool isOffsetChanged = false;
@@ -109,9 +109,8 @@ extension GroupChannelOperation on GroupChannel {
     } catch (_) {
       rethrow;
     } finally {
-      if (chat.commandManager.messageOffsetTsCompleterMap[channelUrl] != null) {
-        chat.commandManager.messageOffsetTsCompleterMap[channelUrl]!
-            .complete(messageOffsetTimestamp);
+      if (identical(chat.commandManager.messageOffsetTsCompleterMap[channelUrl], pendingOffset)) {
+        pendingOffset.complete(messageOffsetTimestamp);
         chat.commandManager.messageOffsetTsCompleterMap.remove(channelUrl);
       }
     }

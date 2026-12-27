@@ -120,6 +120,9 @@ class CommandManager {
   void cleanUp() {
     cancelAckTimers();
     _readMap.clear();
+    for (final offset in messageOffsetTsCompleterMap.values) {
+      if (!offset.isCompleted) offset.complete(null);
+    }
     messageOffsetTsCompleterMap.clear();
     _dedupIdMap.clear();
   }
@@ -655,6 +658,8 @@ class CommandManager {
   }
 
   Future<void> _processNewMessage(Command cmd) async {
+    final connection = _chat.connectionManager;
+    final socket = connection.socketIdentity;
     final event = MessageEvent.fromJson(cmd.payload);
     event.sender?.set(_chat);
     event.mentionedUsers?.forEach((element) {
@@ -684,12 +689,14 @@ class CommandManager {
         chat: _chat,
       );
 
+      if (!connection.isCallbackCurrent(socket)) return;
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
         int? messageOffsetTs =
             (await messageOffsetTsCompleterMap[groupChannel.channelUrl]
                     ?.future) ??
                 groupChannel.messageOffsetTimestamp;
+        if (!connection.isCallbackCurrent(socket)) return;
 
         if (messageOffsetTs != null) {
           if (message.createdAt < messageOffsetTs) {

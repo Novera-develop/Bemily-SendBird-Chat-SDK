@@ -102,6 +102,43 @@ void _registerNf5Tests() {
   const replyNext = 'next';
   const replyTimestamp = 'ts';
   const endPage = '';
+  for (final reset in _hookModes) {
+    testWidgets('P3 offset wait is cancelled at logout reset=$reset', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+      chat.eventManager.addChannelHandler(_appId, handler);
+      final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+      chat.channelCache.insert(channelKey: audit.A.room, data: channel);
+      final started = Completer<void>();
+      final response = Completer<http.Response>();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: h.sessions, client: MockClient((request) async {
+        started.complete();
+        return response.future;
+      }));
+      final operation = expectLater(reset ? channel.resetMyHistory() : channel.hide(),
+          throwsA(isA<ConnectionCanceledException>()));
+      await started.future;
+      final offset = chat.commandManager.messageOffsetTsCompleterMap[audit.A.room]!;
+      var done = false;
+      final message = Command(cmd: CommandString.userMessage,
+          payload: audit.messagePayload(_one));
+      final received = chat.commandManager.processCommand(message).then((_) => done = true);
+      await _flush(tester);
+      expect(done, isFalse);
+      await chat.disconnect();
+      await operation;
+      await _flush(tester);
+      response.complete(http.Response(endPage, _u5gHttpOk));
+      expect(offset.isCompleted, isTrue);
+      expect(done, isTrue);
+      await received;
+      expect(handler.messages, isEmpty);
+      expect(chat.channelCache.getCachedChannels(), isEmpty);
+    });
+  }
+
   testWidgets('P3 boundary cancels file and list without a network reply', (tester) async {
     final h = _Nf5Harness(tester);
     final chat = h.fixture.chat;
