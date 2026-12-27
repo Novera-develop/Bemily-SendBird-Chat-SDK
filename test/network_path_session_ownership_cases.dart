@@ -17,6 +17,57 @@ final _replacementLoginPayload = {
 };
 
 void _registerSessionOwnershipTests() {
+  testWidgets('P3 joined login cancelled before parameters settle completes both callers',
+      (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+    final failures = <Object>[];
+    Future<void> connect() => fixture.chat.connect(_userId)
+        .then<void>((_) {}, onError: (Object e) { failures.add(e); });
+    final first = connect();
+    final login = fixture.chat.chatContext.loginCompleter!;
+    final joined = connect();
+    expect(fixture.chat.chatContext.loginCompleter, same(login));
+    expect(fixture.starts, _none);
+    await fixture.connection.doDisconnect(clear: true);
+    await _flush(tester);
+    expect(login.isCompleted, isTrue);
+    expect(failures, hasLength(_two));
+    expect(failures, everyElement(isA<ConnectionCanceledException>()));
+    expect(fixture.starts, _none);
+    await Future.wait([first, joined]);
+  });
+
+  testWidgets('P3 clearing a reserved reconnect cannot clear a new public login',
+      (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final old = fixture.sockets.single;
+    final close = Completer<bool>();
+    old.closeBarrier = close;
+    await fixture.connection.doReconnect(reset: true);
+    expect(fixture.connection.reconnectTimer, isNotNull);
+    final clearing = fixture.connection.doDisconnect(clear: true);
+    expect(old.closes, _one);
+    final latest = fixture.chat.connect(_userId);
+    await _flush(tester);
+    expect(fixture.sockets.last, isNot(same(old)));
+    await fixture.sockets.last.login();
+    await _flush(tester);
+    expect((await latest).userId, _userId);
+    final queue = AsyncQueue();
+    fixture.chat.setMessageQueue(_retainedChannel, queue);
+    final identity = fixture.connection.socketIdentity;
+    close.complete(true);
+    await clearing;
+    await _flush(tester);
+    expect(fixture.connection.socketIdentity, same(identity));
+    expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+    expect(fixture.connection.isConnected(), isTrue);
+    expect(fixture.chat.messageQueueMap[_retainedChannel], same(queue));
+  });
+
   for (final stage in _cacheStages) {
     for (final action in _cacheActions) {
       testWidgets('cache recovery rejects stale $stage $action',
