@@ -18,7 +18,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/read_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/typing_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/channel_event.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -114,7 +114,7 @@ class CommandManager {
     } catch (e) {
       sbLog.e(StackTrace.current);
       throw WebSocketFailedException(
-          message: safeErrorMessage(e.toString()),
+          message: safeErrorMessage(e),
           sendStage: e is SendbirdException ? e.sendStage : null);
     }
   }
@@ -259,7 +259,7 @@ class CommandManager {
       _deadWsTimerMap.remove(cmd.requestId)?.cancel();
       _completerMap.remove(cmd.requestId);
       final exception = error is SendbirdException
-          ? error : SendbirdException(message: safeErrorMessage(error.toString()));
+          ? error : SendbirdException(message: safeErrorMessage(error));
       if (stage == SendStage.beforeWrite) {
         exception.sendStage = stage;
       } else {

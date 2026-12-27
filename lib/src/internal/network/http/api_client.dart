@@ -8,7 +8,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.da
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/http_client.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/api_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/request_deduplicator.dart';
@@ -199,7 +199,7 @@ class ApiClient {
 
         rethrow;
       } else {
-        final message = safeErrorMessage(e.toString());
+        final message = safeErrorMessage(e);
         final exception = e is TimeoutException
             ? NetworkErrorException(message: message)
             : RequestFailedException(message: message,
