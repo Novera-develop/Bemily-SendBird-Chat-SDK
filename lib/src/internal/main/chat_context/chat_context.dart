@@ -136,6 +136,7 @@ class ChatContext {
   }
 
   void finishLogout() {
+    currentUserId = null;
     _loggingOut = false;
   }
 
@@ -146,7 +147,7 @@ class ChatContext {
   }
 
   void selectUser(String userId) {
-    if (currentUserId == userId) return;
+    if (!_loggingOut && currentUserId == userId) return;
     _loggingOut = false;
     if (currentUserId != null || currentUser != null || sessionKey != null) {
       _clearAccount();
@@ -159,7 +160,7 @@ class ChatContext {
   void _clearAccount() {
     _accountIdentity = Object();
     currentUser = null;
-    currentUserId = null;
+    if (!_loggingOut) currentUserId = null;
     nickname = null;
     services.clear();
     sessionKey = null;

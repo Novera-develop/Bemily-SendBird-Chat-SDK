@@ -143,6 +143,7 @@ class SessionManager {
   Future<String?> getSessionKey({bool cache = true}) async {
     sbLog.d(StackTrace.current);
 
+    if (_chat.chatContext.isLoggingOut) return null;
     if (_chat.chatContext.sessionKey != null) {
       return _chat.chatContext.sessionKey;
     }
