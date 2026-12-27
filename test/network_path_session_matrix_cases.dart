@@ -102,6 +102,38 @@ void _registerNf5Tests() {
   const replyNext = 'next';
   const replyTimestamp = 'ts';
   const endPage = '';
+  testWidgets('P3 overlap reconnect during logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final f = h.fixture;
+    final chat = f.chat;
+    h.keys.deleteGate = Completer<void>();
+    final done = chat.disconnect();
+    await _flush(tester);
+    expect(h.keys.deleting, isTrue);
+    final before = f.starts;
+    final accepted = await chat.reconnect(reset: true);
+    await _flush(tester);
+    final started = f.starts > before;
+    final lostBoundary = !chat.chatContext.isLoggingOut;
+    if (started) {
+      await f.sockets.last.login();
+      await _flush(tester);
+    }
+    h.keys.deleteGate!.complete();
+    await done;
+    await _flush(tester);
+    final remaining = chat.currentUser != null;
+    final hasKey = chat.chatContext.sessionKey != null;
+    expect(accepted, isFalse);
+    expect(started, isFalse);
+    expect(lostBoundary, isFalse);
+    expect(remaining, isFalse);
+    expect(hasKey, isFalse);
+    await chat.disconnect();
+    await _flush(tester);
+  });
+
   for (final reset in _hookModes) {
     testWidgets('P3 offset wait is cancelled at logout reset=$reset', (tester) async {
       final h = _Nf5Harness(tester);

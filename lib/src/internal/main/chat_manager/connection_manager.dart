@@ -182,7 +182,7 @@ class ConnectionManager {
     });
   }
   Future<bool> reconnectAfterSessionRefresh({bool restartTransport = false}) {
-    if (_retryBudgetExhausted) return Future.value(false);
+    if (chat.chatContext.isLoggingOut || _retryBudgetExhausted) return Future.value(false);
     return runZoned(() async {
       if (!restartTransport && _scheduledReconnect != null) return true;
       if (!restartTransport) {
@@ -372,6 +372,7 @@ class ConnectionManager {
   // [byUser] is an explicit reconnect() call by the app. An automatic reconnect does
   // not open a socket while the app is backgrounded; the resume path does.
   Future<bool> reconnect({required bool reset, bool byUser = false}) async {
+    if (chat.chatContext.isLoggingOut) return false;
     if (Zone.current[_budgetRenewalGrantedZone] == true) {
       return await _currentState.reconnect(reset: reset, byUser: byUser);
     }
@@ -391,7 +392,7 @@ class ConnectionManager {
   ///      since we drive the reconnect ourselves.
   ///   6. Start doReconnect(reset: true) for a fresh connection with no backoff.
   Future<void> reconnectForNetworkChange() async {
-    bool canReconnect() => !chat.isBackground && !_authRequired && _isAttemptCurrent;
+    bool canReconnect() => !chat.chatContext.isLoggingOut && !chat.isBackground && !_authRequired && _isAttemptCurrent;
     if (!canReconnect() || _recovery != null || _serverDelay > Duration.zero) return;
     if (chat.chatContext.currentUser == null &&
         chat.chatContext.currentUserId == null) return;
@@ -720,7 +721,7 @@ class ConnectionManager {
     bool isDelayedConnecting = false,
     bool restartWithoutLogin = false,
   }) async {
-    if (_authRequired || (foregroundOnly && chat.isBackground)) return false;
+    if (chat.chatContext.isLoggingOut || _authRequired || (foregroundOnly && chat.isBackground)) return false;
     if (_recovery != null) return true;
     if (_serverDelay > Duration.zero) {
       _restoreServerRetry();

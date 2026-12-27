@@ -706,7 +706,7 @@ extension _ConnectionRecovery on ConnectionManager {
       if (!chat.isBackground) chat.sessionManager.renotifyExpiredCredentials();
       return Future.value(TransportRecoveryResult.authRequired);
     }
-    if (chat.isBackground || chat.chatContext.currentUserId == null) {
+    if (chat.chatContext.isLoggingOut || chat.isBackground || chat.chatContext.currentUserId == null) {
       return Future.value(TransportRecoveryResult.cancelled);
     }
     _resetExhaustedRetryBudget();
