@@ -79,7 +79,8 @@ class ApiClient {
       queryParams: request.queryParams,
     );
 
-    final allowRefresh = !request.refreshesSessionKey;
+    final allowRefresh = !request.refreshesSessionKey &&
+        !request.headers.containsKey(ApiRequest.sessionKeyHeader);
 
     try {
       // inject current user id if field is empty when only needs

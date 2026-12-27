@@ -32,6 +32,47 @@ void registerNetworkCredentialsTests() {
   const denial = '{"error":true,"code":400302,"message":"Access token is not valid."}';
   const markers = [_firstAccessToken, _nextAccessToken, _nextSessionKey,
     _nextNickname, _ackRequestId];
+  testWidgets('P3 delivery isolates the temporary header from concurrent lists', (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final chat = fixture.chat;
+    final context = chat.chatContext;
+    final manager = chat.sessionManager = SessionManager(chat: chat);
+    context.accessToken = _firstAccessToken;
+    await manager.setSessionKey(_userId);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var correctDelivery = false;
+    final cleanHeaders = <bool>[];
+    chat.apiClient = ApiClient(chatContext: context, sessionManager: manager,
+        client: MockClient((request) async {
+      if (request.method == deliveryMethod) {
+        correctDelivery = request.headers[_u5gSessionKeyHeader] == _ackRequestId;
+        started.complete();
+        await release.future;
+      } else {
+        cleanHeaders.add(!request.headers.containsKey(_u5gSessionKeyHeader));
+      }
+      return http.Response(deliveryPage, _u5gHttpOk, request: request);
+    }));
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    expect(context.sessionKey == null, isTrue);
+    final delivery = chat.markAsDelivered(data: {deliveryField: jsonEncode(deliveryPayload)});
+    await started.future;
+    await GroupChannelListQuery(chat: chat).next();
+    release.complete();
+    await delivery;
+    await GroupChannelListQuery(chat: chat).next();
+    await fixture.sockets.last.data('$_loginCommand${jsonEncode({
+      ..._loginPayload, _userIdField: _cachedUserId, _sessionKeyField: _nextSessionKey,
+    })}');
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    expect(correctDelivery, isTrue);
+    expect(cleanHeaders, [true, true]);
+  });
+
   for (final level in [LogLevel.error, LogLevel.info]) {
     testWidgets('P3 log safety $level', (tester) async {
       final fixture = _Fixture();
