@@ -339,32 +339,43 @@ void _registerNf5Tests() {
     expect(stale, isNull);
   });
 
-  testWidgets('P3 overlap upload with queued files', (tester) async {
-    final h = _Nf5Harness(tester);
-    final chat = h.fixture.chat;
-    final client = _HeldUploadTransport();
-    chat.apiClient = ApiClient(chatContext: chat.chatContext, sessionManager: h.sessions, client: client);
-    chat.chatContext.uploadSizeLimit = _two;
-    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
-    final callbacks = [_none, _none, _none];
-    var progress = _none;
-    for (var i = _none; i < callbacks.length; i++) {
-      final index = i;
-      channel.sendFileMessage(FileMessageCreateParams.withFileBytes(Uint8List(_one)),
-        handler: (_, __) { callbacks[index]++; },
-        progressHandler: (_, __) { progress++; });
-    }
-    await _flush(tester);
-    expect(client.started.isCompleted, isTrue);
-    expect(chat.apiClient.httpClient.uploadingMultipartRequests.length, _one);
-    await chat.disconnect();
-    await _flush(tester);
-    client.resume.complete();
-    await _flush(tester);
-    expect(callbacks, everyElement(_one));
-    expect(client.moved, isFalse);
-    expect(progress, _none);
-  });
+  for (final throwOnCancel in _hookModes) {
+    testWidgets('P3 overlap upload with queued files callback throws=$throwOnCancel', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final client = _HeldUploadTransport();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext, sessionManager: h.sessions, client: client);
+      chat.chatContext.uploadSizeLimit = _two;
+      final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+      final callbacks = [_none, _none, _none];
+      var progress = _none;
+      for (var i = _none; i < callbacks.length; i++) {
+        final index = i;
+        channel.sendFileMessage(FileMessageCreateParams.withFileBytes(Uint8List(_one)),
+          handler: (_, error) {
+            callbacks[index]++;
+            if (throwOnCancel && index == _none && error is OperationCanceledException) {
+              throw StateError(_cacheSessionStage);
+            }
+          },
+          progressHandler: (_, __) { progress++; });
+      }
+      await _flush(tester);
+      expect(client.started.isCompleted, isTrue);
+      expect(chat.apiClient.httpClient.uploadingMultipartRequests.length, _one);
+      await chat.disconnect();
+      await _flush(tester);
+      client.resume.complete();
+      await _flush(tester);
+      expect(callbacks, everyElement(_one));
+      expect(h.keys.deleting, isTrue);
+      expect(h.keys.values.isEmpty, isTrue);
+      expect(chat.chatContext.isLoggingOut, isFalse);
+      expect(client.moved, isFalse);
+      expect(progress, _none);
+    });
+  }
 
   for (final reset in _hookModes) {
     testWidgets('P3 offset wait is cancelled at logout reset=$reset', (tester) async {

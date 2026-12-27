@@ -38,7 +38,11 @@ class AsyncQueue<T> {
           : _operationQueue.firstWhere((operation) => operation.hashCode == hashCode);
       _operationQueue.remove(task);
       completer.complete();
-      task.onCancel?.call();
+      try {
+        task.onCancel?.call();
+      } catch (_) {
+        sbLog.e(StackTrace.current);
+      }
       return true;
     }
     return false;
