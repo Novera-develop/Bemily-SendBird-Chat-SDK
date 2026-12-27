@@ -248,7 +248,9 @@ class BaseChannel implements Cacheable {
       try {
         return await future;
       } finally {
-        chat.pendingChannelFetches.remove(key);
+        if (identical(chat.pendingChannelFetches[key], future)) {
+          chat.pendingChannelFetches.remove(key);
+        }
       }
     }
 

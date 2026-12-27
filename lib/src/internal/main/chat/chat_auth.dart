@@ -34,12 +34,14 @@ extension ChatAuth on Chat {
       apiHost: apiHost,
     );
 
+    final account = chatContext.accountIdentity;
     await eventDispatcher.onConnecting(); // Check
 
     try {
       int configTs =
           await MessageRetentionManager().getConfigTs(chatContext.appId) ?? 0;
 
+      chatContext.checkAccount(account);
       return await apiClient.send<User>(AuthenticateFeedRequest(
         this,
         userId,
@@ -48,9 +50,12 @@ extension ChatAuth on Chat {
         configTs: configTs,
       ));
     } on SendbirdException catch (e) {
+      chatContext.checkAccount(account);
       //+ [DBManager]
       if (dbManager.isEnabled()) {
-        final user = await dbManager.getLoginInfoByException(userId, e);
+        final user = await dbManager.getLoginInfoByException(userId, e,
+            isValid: () => identical(account, chatContext.accountIdentity));
+        chatContext.checkAccount(account);
         if (user != null) {
           return user;
         }

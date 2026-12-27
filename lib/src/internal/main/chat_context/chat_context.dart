@@ -128,6 +128,7 @@ class ChatContext {
   Object get accountIdentity => _accountIdentity;
 
   bool _loggingOut = false;
+  bool get isLoggingOut => _loggingOut;
 
   void beginLogout() {
     _loggingOut = true;

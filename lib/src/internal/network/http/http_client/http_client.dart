@@ -413,6 +413,7 @@ class HttpClient {
         }
         res = await _sendMultipartRequest(retryRequest);
 
+        _chatContext.checkAccount(account);
         uploadingMultipartRequests.remove(reqId);
         return _response(res);
       }
@@ -437,6 +438,7 @@ class HttpClient {
       res = await _sendMultipartRequest(secondRequest);
     }
 
+    _chatContext.checkAccount(account);
     uploadingMultipartRequests.remove(reqId);
     return _response(res);
   }
@@ -452,7 +454,9 @@ class HttpClient {
   }
 
   void cancelAllUploadingMultipartRequest() {
-    uploadingMultipartRequests.values.map((req) => req.cancel());
+    for (final request in uploadingMultipartRequests.values) {
+      request.cancel();
+    }
     uploadingMultipartRequests.clear();
   }
 

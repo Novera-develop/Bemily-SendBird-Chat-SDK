@@ -17,6 +17,7 @@ class ApiClient {
   final StatManager? _statManager;
   final HttpClient _httpClient;
   final RequestDeduplicator _requestDeduplicator;
+  final _pending = <Completer<dynamic>>{};
 
   bool throwExceptionForTest = false;
   int? uploadingIndexToThrowExceptionForTest;
@@ -41,6 +42,12 @@ class ApiClient {
         );
 
   void cleanUp() {
+    if (_httpClient.chatContext.isLoggingOut) {
+      for (final pending in _pending) {
+        pending.completeError(ConnectionCanceledException());
+      }
+      _pending.clear();
+    }
     _httpClient.cleanUp();
   }
 
@@ -57,13 +64,19 @@ class ApiClient {
 
   // possible other solution T is return type
   Future<T> send<T>(ApiRequest request) async {
-    final context = _httpClient.chatContext;
-    context.checkAccount(context.accountIdentity);
+    if (_httpClient.chatContext.isLoggingOut) throw ConnectionCanceledException();
     final dedupKey = request.apiDedupKey;
-    if (dedupKey == null) {
-      return _send<T>(request);
-    }
-    return _requestDeduplicator.run<T>(dedupKey, () => _send<T>(request));
+    final pending = Completer<T>();
+    _pending.add(pending);
+    final result = dedupKey == null
+        ? _send<T>(request)
+        : _requestDeduplicator.run<T>(dedupKey, () => _send<T>(request));
+    result.then<void>((value) {
+      if (_pending.remove(pending)) pending.complete(value);
+    }, onError: (Object error, StackTrace stack) {
+      if (_pending.remove(pending)) pending.completeError(error, stack);
+    });
+    return pending.future;
   }
 
   Future<T> _send<T>(ApiRequest request) async {

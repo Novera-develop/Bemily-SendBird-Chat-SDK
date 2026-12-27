@@ -3,6 +3,23 @@ part of 'network_path_reconnect_test.dart';
 const _nf5PrefsKey = 'com.sendbird.chat.session_key_$_appId';
 const _nf5PrefsUser = 'com.sendbird.chat.user_id_$_appId';
 
+class _HeldChannelDb extends DBManager {
+  _HeldChannelDb(Chat chat) : super(chat: chat);
+  final result = Completer<GroupChannel?>();
+  @override
+  bool isEnabled() => true;
+  @override
+  Future<GroupChannel?> getGroupChannel(String channelUrl) => result.future;
+  @override
+  Future<void> clear() async {}
+}
+
+class _PendingUpload extends Fake implements MultipartRequest {
+  bool cancelled = false;
+  @override
+  void cancel() => cancelled = true;
+}
+
 class _MemoryKeys implements SessionKeyStore {
   final values = <String, String>{};
   int reads = _none;
@@ -85,6 +102,74 @@ void _registerNf5Tests() {
   const replyNext = 'next';
   const replyTimestamp = 'ts';
   const endPage = '';
+  testWidgets('P3 boundary cancels file and list without a network reply', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final response = Completer<http.Response>();
+    final started = Completer<void>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: h.sessions, client: MockClient((request) async {
+      started.complete();
+      return response.future;
+    }));
+    final upload = _PendingUpload();
+    chat.apiClient.httpClient.uploadingMultipartRequests[_ackRequestId] = upload;
+    Object? failure;
+    final pending = GroupChannelListQuery(chat: chat).next()
+        .then<void>((_) {}, onError: (Object error) { failure = error; });
+    await started.future;
+    await chat.disconnect();
+    await _flush(tester);
+    final cancelled = failure is ConnectionCanceledException;
+    response.complete(http.Response(jsonEncode({
+      replyPage: [audit.channelJson(audit.A.room)],
+      replyNext: endPage, replyTimestamp: _one,
+    }), _u5gHttpOk));
+    await _flush(tester);
+    await pending;
+    expect([cancelled, upload.cancelled], [true, true]);
+    expect(chat.channelCache.getCachedChannels(), isEmpty);
+  });
+
+  testWidgets('P3 boundary drops a pending DB cache read after logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final database = _HeldChannelDb(chat);
+    chat.dbManager = database;
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+    final pending = GroupChannel.getChannelFromCache(audit.A.room, chat: chat);
+    await chat.disconnect();
+    database.result.complete(channel);
+    expect(await pending == null, isTrue);
+    expect(chat.channelCache.getCachedChannels(), isEmpty);
+  });
+
+  testWidgets('P3 boundary feed cancellation skips cached login recovery', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final storage = _RecoveryDB(chat, _cacheSessionStage);
+    chat.dbManager = _RecoveryManager(chat, storage);
+    chat.chatContext.currentUser = null;
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: h.sessions, client: MockClient((request) async {
+      started.complete();
+      return response.future;
+    }));
+    Object? failure;
+    final pending = chat.authenticateFeed(_userId, accessToken: _firstAccessToken)
+        .then<void>((_) {}, onError: (Object e) { failure = e; });
+    await started.future;
+    await chat.disconnect();
+    response.complete(http.Response(endPage, _u5gHttpOk));
+    await _flush(tester);
+    await pending;
+    expect(storage.loginReads, _none);
+    expect(failure, isA<ConnectionCanceledException>());
+    expect(chat.currentUser == null, isTrue);
+  });
+
   for (final duringCleanup in _hookModes) {
     testWidgets('P3 logout boundary list started during cleanup=$duringCleanup', (tester) async {
       final h = _Nf5Harness(tester);

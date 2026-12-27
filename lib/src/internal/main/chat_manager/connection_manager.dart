@@ -617,6 +617,7 @@ class ConnectionManager {
       chat.messageQueueMap.forEach((key, q) => q.cleanUp());
       chat.messageQueueMap.clear();
       chat.uploadTaskMap.clear();
+      chat.pendingChannelFetches.clear();
 
       chat.channelCache.cleanUp();
       chat.commandManager.cleanUp();

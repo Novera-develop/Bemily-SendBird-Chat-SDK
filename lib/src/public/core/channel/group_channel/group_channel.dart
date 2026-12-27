@@ -298,15 +298,18 @@ class GroupChannel extends BaseChannel {
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await GroupChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getGroupChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
             final cached =
                 chat.channelCache.find<GroupChannel>(channelKey: channelUrl);
@@ -343,7 +346,9 @@ class GroupChannel extends BaseChannel {
     //+ [DBManager]
     if (chat.dbManager.isEnabled()) {
       if (chat.currentUser != null) {
+        final account = chat.chatContext.accountIdentity;
         final channel = await chat.dbManager.getGroupChannel(channelUrl);
+        if (!identical(account, chat.chatContext.accountIdentity)) return null;
         if (channel != null) {
           channel.fromCache = true;
           channel.saveToCache(chat);

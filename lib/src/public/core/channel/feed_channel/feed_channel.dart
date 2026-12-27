@@ -176,15 +176,18 @@ class FeedChannel extends BaseChannel {
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await FeedChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getFeedChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
             channel.fromCache = true;
             channel.groupChannel.fromCache = true;
