@@ -657,6 +657,14 @@ class CommandManager {
     }
   }
 
+  Future<T> _resolveChannel<T>(Future<T> lookup) async {
+    final context = _chat.chatContext;
+    final account = context.accountIdentity;
+    final channel = await lookup;
+    context.checkAccount(account);
+    return channel;
+  }
+
   Future<void> _processNewMessage(Command cmd) async {
     final connection = _chat.connectionManager;
     final socket = connection.socketIdentity;
@@ -683,11 +691,11 @@ class CommandManager {
         }
       }
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         message.channelType,
         message.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (!connection.isCallbackCurrent(socket)) return;
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
@@ -791,11 +799,11 @@ class CommandManager {
       final currentUser = _chat.chatContext.currentUser;
       if (currentUser == null) return;
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         message.channelType,
         message.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (channel is OpenChannel) {
         _chat.eventManager.notifyMessageUpdate(channel, message);
@@ -859,11 +867,11 @@ class CommandManager {
     });
 
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
       _chat.eventManager.notifyMessageDeleted(channel, event.messageId);
     } catch (e) {
       sbLog.e(StackTrace.current);
@@ -915,11 +923,11 @@ class CommandManager {
       final readStatus = ReadStatus.fromJson(cmd.payload);
       readStatus.saveToCache(_chat);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         readStatus.channelType,
         readStatus.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -993,8 +1001,8 @@ class CommandManager {
 
       if (shouldCallDelivery) {
         final GroupChannel groupChannel =
-            await GroupChannel.getChannel(deliveryStatus.channelUrl,
-                chat: _chat);
+            await _resolveChannel(GroupChannel.getChannel(deliveryStatus.channelUrl,
+                chat: _chat));
         _chat.eventManager.notifyDeliveryStatusUpdated(groupChannel);
       }
     } catch (e) {
@@ -1009,11 +1017,11 @@ class CommandManager {
         element.set(_chat);
       }
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1028,11 +1036,11 @@ class CommandManager {
     try {
       final event = ReactionEvent.fromJson(cmd.payload);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       _chat.eventManager.notifyReactionUpdated(channel, event);
     } catch (e) {
@@ -1191,11 +1199,11 @@ class CommandManager {
     try {
       final user = User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1226,11 +1234,11 @@ class CommandManager {
           ? RestrictedUser.fromJsonWithChat(_chat, event.data)
           : User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (banned) {
         if (channel is OpenChannel && user.isCurrentUser) {
@@ -1270,11 +1278,11 @@ class CommandManager {
           ? RestrictedUser.fromJsonWithChat(_chat, event.data)
           : User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1308,11 +1316,11 @@ class CommandManager {
 
   Future<void> _processChannelJoin(ChannelEvent event, bool joined) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1336,8 +1344,8 @@ class CommandManager {
           }
         } else {
           final groupChannel =
-              await GroupChannel.getChannelFromCache(event.channelUrl,
-                  chat: _chat);
+              await _resolveChannel(GroupChannel.getChannelFromCache(event.channelUrl,
+                  chat: _chat));
 
           if (groupChannel != null) {
             if (groupChannel.isSuper) {
@@ -1372,11 +1380,11 @@ class CommandManager {
 
   Future<void> _processChannelInvite(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1422,11 +1430,11 @@ class CommandManager {
 
   Future<void> _processChannelDeclineInvitation(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1459,7 +1467,7 @@ class CommandManager {
   Future<void> _processChannelEnter(ChannelEvent event, bool entered) async {
     try {
       if (event.channelType == ChannelType.open) {
-        final channel = await OpenChannel.getChannel(event.channelUrl, chat: _chat);
+        final channel = await _resolveChannel(OpenChannel.getChannel(event.channelUrl, chat: _chat));
         final user = event.user;
         if (user == null) throw MalformedDataException();
 
@@ -1480,11 +1488,11 @@ class CommandManager {
 
   Future<void> _processChannelFrozen(ChannelEvent event, bool frozen) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       channel.isFrozen = frozen;
 
@@ -1504,11 +1512,11 @@ class CommandManager {
     bool hidden,
   ) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1536,11 +1544,11 @@ class CommandManager {
 
   Future<void> _processChannelMetaData(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final cachedMetaData = _chat.channelCache
               .find<MetaDataCache>(channelKey: event.channelUrl) ??
@@ -1567,11 +1575,11 @@ class CommandManager {
 
   Future<void> _processChannelMetaCounter(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       _chat.eventManager.notifyMetaCountersChanged(channel, event.data);
     } catch (e) {
@@ -1581,11 +1589,11 @@ class CommandManager {
 
   Future<void> _processChannelOperators(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (channel is OpenChannel) {
         channel.operators = event.operators;
@@ -1639,11 +1647,11 @@ class CommandManager {
           _chat.channelCache.find<GroupChannel>(channelKey: event.channelUrl);
 
       if (groupChannel == null) {
-        final channel = await BaseChannel.getBaseChannel(
+        final channel = await _resolveChannel(BaseChannel.getBaseChannel(
           event.channelType,
           event.channelUrl,
           chat: _chat,
-        );
+        ));
         groupChannel = _eitherGroupOrFeed(channel);
       }
 
@@ -1666,11 +1674,11 @@ class CommandManager {
         return;
       }
 
-      final channel = await BaseChannel.refreshChannel(
+      final channel = await _resolveChannel(BaseChannel.refreshChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      ); // Check
+      )); // Check
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1700,11 +1708,11 @@ class CommandManager {
 
   Future<void> _processChannelPinnedMessage(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1779,8 +1787,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
-          chat: _chat);
+      final channel = await _resolveChannel(GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat));
 
       final event = PollVoteEvent.fromJson(cmd.payload);
       _chat.eventManager.notifyPollVoted(channel, event);
@@ -1791,8 +1799,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
-          chat: _chat);
+      final channel = await _resolveChannel(GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat));
 
       if (cmd.payload['poll']['status'] == 'removed') {
         _chat.eventManager

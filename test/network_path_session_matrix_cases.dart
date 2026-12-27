@@ -134,6 +134,34 @@ void _registerNf5Tests() {
     await _flush(tester);
   });
 
+  testWidgets('P3 overlap READ suspension', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room))..dirty = false;
+    chat.channelCache.insert(channelKey: channel.channelUrl, data: channel);
+    final pending = h.packet(CommandString.read, {
+      ...audit.readPayload(_two), audit.A.user: audit.userJson(_userId),
+    });
+    final logout = chat.disconnect();
+    final empty = chat.channelCache.getCachedChannels().isEmpty;
+    await pending;
+    await logout;
+    await _flush(tester);
+    final before = chat.channelCache.getCachedChannels().isNotEmpty;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    final stale = chat.channelCache.find<GroupChannel>(channelKey: channel.channelUrl);
+    final returnsOld = stale != null && identical(await GroupChannel.getChannel(channel.channelUrl, chat: chat), channel);
+    expect(empty, isTrue);
+    expect(before, isFalse);
+    expect(returnsOld, isFalse);
+    expect(stale, isNull);
+  });
+
   for (final reset in _hookModes) {
     testWidgets('P3 offset wait is cancelled at logout reset=$reset', (tester) async {
       final h = _Nf5Harness(tester);
