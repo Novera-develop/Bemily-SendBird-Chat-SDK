@@ -110,18 +110,16 @@ extension ChatChannel on Chat {
         return;
       }
 
-      final sessionKey = await sessionManager.getSessionKey();
-      sessionManager.setSessionKey(tempSessionKey);
-
       try {
         final ts = await apiClient.send<int>(GroupChannelMarkAsDeliveredRequest(
           this,
           channelUrl: channelUrl,
           userId: userId,
           timestamp: createdAt,
+          sessionKey: tempSessionKey,
         ));
 
-        if (userId.isNotEmpty) {
+        if (userId.isNotEmpty && userId == chatContext.currentUserId) {
           final deliveryStatus = DeliveryStatus(
             channelUrl: channelUrl,
             updatedDeliveryStatus: {userId: ts},
@@ -130,8 +128,7 @@ extension ChatChannel on Chat {
         }
       } catch (e) {
         sbLog.e(StackTrace.current, e.toString());
-      } finally {
-        sessionManager.setSessionKey(sessionKey);
+
       }
     } else {
       throw InvalidParameterException();
