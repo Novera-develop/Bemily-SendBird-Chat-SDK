@@ -185,6 +185,44 @@ void _registerNf5Tests() {
     expect(next.values.isNotEmpty, isTrue);
   });
 
+  testWidgets('P3 overlap network change and recovery during logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    h.keys.deleteGate = Completer<void>();
+    final logout = chat.disconnect();
+    await _flush(tester);
+    final before = h.fixture.starts;
+    await chat.handleConnectivityResults([ConnectivityResult.wifi]);
+    await _flush(tester);
+    expect(h.fixture.starts, before);
+    expect(chat.chatContext.isLoggingOut, isTrue);
+    expect(await h.fixture.connection.recoverTransport(), TransportRecoveryResult.cancelled);
+    expect(await h.fixture.connection.advanceReconnect(), isFalse);
+    h.keys.deleteGate!.complete();
+    await logout;
+    expect(h.fixture.sockets.last.connected, isFalse);
+  });
+
+  testWidgets('P3 offset delivers once without logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+    chat.eventManager.addChannelHandler(_appId, handler);
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+    chat.channelCache.insert(channelKey: audit.A.room, data: channel);
+    final offset = Completer<int?>();
+    chat.commandManager.messageOffsetTsCompleterMap[audit.A.room] = offset;
+    final message = CommandManager.parseCommandsString(audit.message(_one)).single;
+    final received = chat.commandManager.processCommand(message);
+    await _flush(tester);
+    expect(handler.messages, isEmpty);
+    offset.complete(null);
+    await received;
+    await _flush(tester);
+    expect(handler.messages, hasLength(_one));
+  });
+
   testWidgets('P3 overlap reconnect during logout', (tester) async {
     final h = _Nf5Harness(tester);
     await h.login(tester);
@@ -321,8 +359,7 @@ void _registerNf5Tests() {
       await started.future;
       final offset = chat.commandManager.messageOffsetTsCompleterMap[audit.A.room]!;
       var done = false;
-      final message = Command(cmd: CommandString.userMessage,
-          payload: audit.messagePayload(_one));
+      final message = CommandManager.parseCommandsString(audit.message(_one)).single;
       final received = chat.commandManager.processCommand(message).then((_) => done = true);
       await _flush(tester);
       expect(done, isFalse);
