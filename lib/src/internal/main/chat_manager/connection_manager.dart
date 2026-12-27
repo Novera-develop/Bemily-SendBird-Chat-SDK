@@ -612,6 +612,26 @@ class ConnectionManager {
             !identical(disconnectReservation, _sdkReservation)));
     }
 
+    void clearRequests() {
+      chat.commandManager.clearCompleterMap(e: ConnectionCanceledException());
+      chat.messageQueueMap.forEach((key, q) => q.cleanUp());
+      chat.messageQueueMap.clear();
+      chat.uploadTaskMap.clear();
+
+      chat.channelCache.cleanUp();
+      chat.commandManager.cleanUp();
+      chat.apiClient.cleanUp();
+    }
+
+    final disconnectedUserId = chat.chatContext.currentUserId ?? '';
+    Future<void>? deletingKey;
+    if (logout) {
+      chat.chatContext.beginLogout();
+      chat.apiClient.clearRequestDedup();
+      clearRequests();
+      deletingKey = chat.sessionManager.setSessionKey(null, logout: true);
+    }
+
     // Check
     if (!isDisconnected()) {
       await webSocketClient.close();
@@ -621,8 +641,6 @@ class ConnectionManager {
     // The request-dedup cache is per-connection session state; drop it on every
     // WS teardown so a reconnect never reuses a previous session's result.
     chat.apiClient.clearRequestDedup();
-
-    final disconnectedUserId = chat.chatContext.currentUserId ?? '';
 
     if (clear && _reconnectNotificationPending) {
       notifyReconnectFailed();
@@ -635,23 +653,14 @@ class ConnectionManager {
       chat.statManager.closeWsSpan();
       await chat.collectionManager.resetReadCheckpoints();
       if (supersededBackgroundClose()) return;
-      chat.messageQueueMap.forEach((key, q) => q.cleanUp());
-      chat.messageQueueMap.clear();
-      // chat.uploads.forEach((key, value) => _api.cancelUploadingFile(key));
-      chat.uploadTaskMap.clear();
-
-      chat.channelCache.cleanUp();
-      chat.sessionManager.cleanUp();
-      chat.commandManager.cleanUp();
-      chat.apiClient.cleanUp();
+      if (!logout) clearRequests();
 
       if (logout) {
-        await chat.sessionManager.setSessionKey(null, logout: true);
+        await deletingKey;
         if (supersededBackgroundClose()) return;
         await chat.eventDispatcher.onLogout();
         if (supersededBackgroundClose()) return;
 
-        chat.chatContext.cleanUp();
         chat.collectionManager.cleanUpGroupChannelCollections();
         chat.collectionManager.cleanUpMessageCollections();
 
@@ -666,6 +675,7 @@ class ConnectionManager {
         if (supersededBackgroundClose()) return;
         await MessageRetentionManager().clearConfigTs(chat.chatContext.appId);
         if (supersededBackgroundClose()) return;
+        chat.chatContext.finishLogout();
       }
     } else {
       await chat.eventDispatcher.onDisconnected();

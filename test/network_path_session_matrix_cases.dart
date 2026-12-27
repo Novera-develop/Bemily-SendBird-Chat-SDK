@@ -81,6 +81,70 @@ class _Nf5Harness {
 }
 
 void _registerNf5Tests() {
+  const replyPage = 'channels';
+  const replyNext = 'next';
+  const replyTimestamp = 'ts';
+  const endPage = '';
+  for (final duringCleanup in _hookModes) {
+    testWidgets('P3 logout boundary list started during cleanup=$duringCleanup', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final response = Completer<http.Response>();
+      final started = Completer<void>();
+      h.keys.deleteGate = Completer<void>();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: h.sessions, client: MockClient((request) async {
+        started.complete();
+        return response.future;
+      }));
+      Future<void> request() => expectLater(GroupChannelListQuery(chat: chat).next(),
+          throwsA(isA<ConnectionCanceledException>()));
+      final pending = duringCleanup ? null : request();
+      if (pending != null) await started.future;
+      final logout = chat.disconnect();
+      await _flush(tester);
+      expect(h.keys.deleting, isTrue);
+      final cancelled = pending ?? request();
+      response.complete(http.Response(jsonEncode({
+        replyPage: [audit.channelJson(audit.A.room)],
+        replyNext: endPage, replyTimestamp: _one,
+      }), _u5gHttpOk));
+      await _flush(tester);
+      h.keys.deleteGate!.complete();
+      await logout;
+      await cancelled;
+      final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+      await _flush(tester);
+      await h.packet(_loginCommand, _replacementLoginPayload);
+      await _flush(tester);
+      expect((await login).userId, _cachedUserId);
+      expect(await GroupChannel.getChannelFromCache(audit.A.room, chat: chat), isNull);
+    });
+  }
+
+  testWidgets('P3 logout boundary invalidates HTTP and ACK before socket close', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    final socket = h.fixture.sockets.last;
+    socket.closeBarrier = Completer<bool>();
+    final account = chat.chatContext.accountIdentity;
+    Object? failure;
+    final command = Command(cmd: CommandString.read, requestId: _ackRequestId);
+    final pending = chat.commandManager.sendCommand(command)
+        .then<void>((_) {}, onError: (Object e) { failure = e; });
+    expect(socket.writes, isNotEmpty);
+    final logout = chat.disconnect();
+    final invalidated = !identical(account, chat.chatContext.accountIdentity);
+    await _flush(tester);
+    socket.closeBarrier!.complete(true);
+    await logout;
+    expect(invalidated, isTrue);
+    expect(failure, isA<ConnectionCanceledException>());
+    await pending;
+  });
+
   const versionPath = '$_nf5PrefsKey.version';
   const deleteBudget = Duration(seconds: 2);
   for (final delayed in _hookModes) {

@@ -57,6 +57,8 @@ class ApiClient {
 
   // possible other solution T is return type
   Future<T> send<T>(ApiRequest request) async {
+    final context = _httpClient.chatContext;
+    context.checkAccount(context.accountIdentity);
     final dedupKey = request.apiDedupKey;
     if (dedupKey == null) {
       return _send<T>(request);

@@ -127,14 +127,30 @@ class ChatContext {
   Object _accountIdentity = Object();
   Object get accountIdentity => _accountIdentity;
 
+  bool _loggingOut = false;
+
+  void beginLogout() {
+    _loggingOut = true;
+    cleanUp();
+  }
+
+  void finishLogout() {
+    _loggingOut = false;
+  }
+
   void checkAccount(Object identity) {
-    if (!identical(identity, _accountIdentity)) throw ConnectionCanceledException();
+    if (_loggingOut || !identical(identity, _accountIdentity)) {
+      throw ConnectionCanceledException();
+    }
   }
 
   void selectUser(String userId) {
     if (currentUserId == userId) return;
+    _loggingOut = false;
     if (currentUserId != null || currentUser != null || sessionKey != null) {
       _clearAccount();
+    } else {
+      _accountIdentity = Object();
     }
     currentUserId = userId;
   }
