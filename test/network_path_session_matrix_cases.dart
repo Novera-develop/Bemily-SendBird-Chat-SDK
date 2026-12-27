@@ -149,6 +149,33 @@ void _registerNf5Tests() {
     expect(restored, isNull);
   });
 
+  testWidgets('P3 persistence delayed write races new key', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final gate = h.keys.writeGate = Completer<void>();
+    final write = h.sessions.setSessionKey(_userId);
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await write;
+    h.keys.writeGate = null;
+    final done = chat.disconnect();
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await done;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    gate.complete();
+    await _flush(tester);
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(restored != null, isTrue);
+  });
+
   testWidgets('P3 persistence delayed delete races new key', (tester) async {
     final h = _Nf5Harness(tester);
     final chat = h.fixture.chat;

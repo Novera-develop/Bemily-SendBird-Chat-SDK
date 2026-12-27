@@ -119,23 +119,18 @@ class SessionManager {
     _savedKey = null;
     _savedOwner = null;
     if (userId == null && !logout) return;
+    final revoking = sessionKey == null ? _revokeVersion() : null;
     await _enqueue(() async {
-      if (!identical(write, _keyWriteIdentity)) return null;
       if (sessionKey == null) {
         _deleting = true;
         try {
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.remove(_versionPath);
-            await _removeLegacy(prefs);
-          } finally {
-            await store.delete(_sessionKeyPath);
-          }
+          await revoking;
+          await store.delete(_sessionKeyPath);
         } finally {
           _deleting = false;
         }
       } else {
-        if (userId == null) return null;
+        if (userId == null || !identical(write, _keyWriteIdentity)) return null;
         final prefs = await SharedPreferences.getInstance();
         await _removeLegacy(prefs);
         if (!identical(write, _keyWriteIdentity)) return null;
@@ -359,6 +354,16 @@ class SessionManager {
     return result.timeout(_storageTimeout, onTimeout: () => null);
   }
 
+  Future<void> _revokeVersion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_versionPath);
+      await _removeLegacy(prefs);
+    } catch (_) {
+      sbLog.e(StackTrace.current);
+    }
+  }
+
   Future<void> _removeLegacy(SharedPreferences prefs) async {
     if (prefs.containsKey(_userIdKeyPath)) await prefs.remove(_userIdKeyPath);
     if (prefs.containsKey(_sessionKeyPath)) await prefs.remove(_sessionKeyPath);
@@ -369,7 +374,7 @@ class SessionManager {
     await prefs.setString(_versionPath, version);
     await store.write(_sessionKeyPath, jsonEncode({
       _ownerField: userId, _versionField: version, _keyField: value,
-    })).timeout(_storageTimeout);
+    }));
   }
 
   Future<String?> _restore(String userId) async {
