@@ -120,7 +120,7 @@ class DBManager {
         maxSizeMiB: Isar.defaultMaxSizeMiB, // 1024 MB
       );
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       return false;
     }
 
@@ -156,7 +156,7 @@ class DBManager {
         sbLog.i(StackTrace.current, () => '$dbFileSize');
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
     }
     return dbFileSize;
   }
@@ -167,7 +167,7 @@ class DBManager {
       try {
         await _db.write(writeFunc);
       } catch (e) {
-        sbLog.e(StackTrace.current, e.toString());
+        sbLog.e(StackTrace.current);
         if (_chat.isTest) {
           rethrow;
         }
@@ -185,7 +185,7 @@ class DBManager {
         await _db.clear();
         await _chat.fileCacheManager.clearCacheForIOS();
       } catch (e) {
-        sbLog.e(StackTrace.current, e.toString());
+        sbLog.e(StackTrace.current);
       }
     }
   }
@@ -1000,7 +1000,7 @@ class DBManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, e.toString());
+      sbLog.e(StackTrace.current);
       isCacheHit = false;
       cause = e.toString();
     }

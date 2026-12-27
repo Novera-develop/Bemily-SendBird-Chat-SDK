@@ -6,7 +6,7 @@ part of 'base_channel.dart';
 extension BaseChannelReactions on BaseChannel {
   /// Adds `Reaction`.
   Future<ReactionEvent> addReaction(BaseMessage message, String key) async {
-    sbLog.i(StackTrace.current, 'messageId: ${message.messageId}, key: $key');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {
@@ -33,7 +33,7 @@ extension BaseChannelReactions on BaseChannel {
 
   /// Deletes `Reaction`.
   Future<ReactionEvent> deleteReaction(BaseMessage message, String key) async {
-    sbLog.i(StackTrace.current, 'messageId: ${message.messageId}, key: $key');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {

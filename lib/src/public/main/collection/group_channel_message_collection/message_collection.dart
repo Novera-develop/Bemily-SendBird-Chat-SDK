@@ -58,7 +58,7 @@ class MessageCollection extends BaseMessageCollection {
       channelType: ChannelType.group,
       channelUrl: channel.channelUrl,
     );
-    sbLog.i(StackTrace.current, '${failedMessages.length}');
+    sbLog.i(StackTrace.current);
     return failedMessages;
   }
 
@@ -67,7 +67,7 @@ class MessageCollection extends BaseMessageCollection {
   Future<void> removeFailedMessages({
     required List<BaseMessage> messages,
   }) async {
-    sbLog.i(StackTrace.current, '${messages.length}');
+    sbLog.i(StackTrace.current);
     await chat.dbManager.removeFailedMessages(
       channelType: ChannelType.group,
       channelUrl: channel.channelUrl,

@@ -91,7 +91,7 @@ class WebSocketClient {
     // cleaned up.
     final int myGen = ++_generation;
 
-    sbLog.d(StackTrace.current, '[url] $url');
+    sbLog.d(StackTrace.current);
 
     // Wait for any ongoing close operation to complete and clean up if needed
     bool shouldCleanup = false;
@@ -123,7 +123,7 @@ class WebSocketClient {
       final supersededSink = supersededChannel?.sink;
       if (supersededSink != null) {
         unawaited(supersededSink.close().catchError((e) {
-          sbLog.e(StackTrace.current, 'superseded sink close failed: $e');
+          sbLog.e(StackTrace.current);
         }));
       }
     }
@@ -220,7 +220,7 @@ class WebSocketClient {
           _onWebSocketConnected();
         }
       }).catchError((error) {
-        sbLog.e(StackTrace.current, 'WebSocket ready failed: $error');
+        sbLog.e(StackTrace.current);
         // Error will be handled by stream onError
       });
 
@@ -233,12 +233,12 @@ class WebSocketClient {
 
       _startPing();
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       // Clean up on connection failure
       _isConnected = false;
       _url = null;
       _cleanUp();
-      throw WebSocketFailedException(message: e.toString());
+      throw WebSocketFailedException();
     });
   }
 
@@ -276,7 +276,7 @@ class WebSocketClient {
       }
     }
 
-    sbLog.d(StackTrace.current, reason.isNotEmpty ? 'reason: $reason' : '');
+    sbLog.d(StackTrace.current);
 
     _url = null;
     _isConnected = false;
@@ -337,7 +337,7 @@ class WebSocketClient {
       );
       return result;
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _cancelForceCloseTimer();
       synchronized(_closeLock, () {
         _isClosing = false;
@@ -359,8 +359,8 @@ class WebSocketClient {
     runZonedGuarded(() {
       _webSocketChannel?.sink.add(data);
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
-      throw WebSocketFailedException(message: e.toString(),
+      sbLog.e(StackTrace.current);
+      throw WebSocketFailedException(
           sendStage: SendStage.afterWrite);
     });
   }
@@ -400,7 +400,7 @@ class WebSocketClient {
   }
 
   Future<void> _onError(Object error) async {
-    sbLog.d(StackTrace.current, 'error: $error');
+    sbLog.d(StackTrace.current);
 
     // Clean up regardless of closing state for error scenarios
     _cleanUp();
@@ -438,8 +438,7 @@ class WebSocketClient {
         completerToComplete!.complete(true);
       } catch (e) {
         // Completer may already be completed, ignore
-        sbLog.d(
-            StackTrace.current, 'Completer already completed in _onDone: $e');
+        sbLog.d(StackTrace.current);
       }
       _cleanUp();
       _onWebSocketClosed();
@@ -483,7 +482,7 @@ class WebSocketClient {
     try {
       _streamSubscription?.cancel();
     } catch (e) {
-      sbLog.e(StackTrace.current, 'Error cancelling stream subscription: $e');
+      sbLog.e(StackTrace.current);
     }
 
     _streamSubscription = null;
@@ -517,7 +516,7 @@ class WebSocketClient {
         completerToComplete!.complete(false);
       } catch (e) {
         // Completer may already be completed, ignore
-        sbLog.d(StackTrace.current, 'Completer already completed: $e');
+        sbLog.d(StackTrace.current);
       }
       _cleanUp();
       _onWebSocketClosed();

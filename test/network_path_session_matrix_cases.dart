@@ -77,6 +77,24 @@ class _Nf5Harness {
 }
 
 void _registerNf5Tests() {
+  testWidgets('P3 log safety storage read failure', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    chat.setLogLevel(LogLevel.error);
+    addTearDown(() => chat.setLogLevel(LogLevel.none));
+    await h.sessions.setSessionKey(_nextSessionKey);
+    chat.chatContext.sessionKey = null;
+    h.keys.failRead = true;
+    var exposed = false;
+    await runZoned(() async {
+      expect(await h.sessions.getSessionKey(), isNull);
+    }, zoneSpecification: ZoneSpecification(print: (_, __, ___, line) {
+      exposed |= line.contains(_nextSessionKey) || line.contains(_cacheSessionStage);
+    }));
+    expect(h.keys.reads, _one);
+    expect(exposed, isFalse);
+  });
+
   testWidgets('P3 saving a session leaves no preferences copy', (tester) async {
     final h = _Nf5Harness(tester);
     await h.sessions.setSessionKey(_nextSessionKey);

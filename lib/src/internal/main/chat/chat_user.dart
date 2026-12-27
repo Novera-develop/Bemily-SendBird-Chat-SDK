@@ -13,7 +13,7 @@ extension ChatUser on Chat {
     List<String>? preferredLanguages,
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, 'nickname: $nickname');
+    sbLog.i(StackTrace.current);
 
     if (nickname == null &&
         profileFileInfo == null &&
@@ -32,12 +32,12 @@ extension ChatUser on Chat {
   }
 
   Future<User> blockUser(String userId) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     return await apiClient.send<User>(UserBlockRequest(this, targetId: userId));
   }
 
   Future<void> unblockUser(String userId) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     await apiClient.send(UserUnblockRequest(this, targetId: userId));
   }
 

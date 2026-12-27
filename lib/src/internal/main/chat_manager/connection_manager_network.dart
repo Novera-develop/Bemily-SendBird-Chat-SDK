@@ -13,7 +13,7 @@ extension _NetworkConnection on ConnectionManager {
         identical(login, chat.chatContext.loginCompleter);
     if (!isCallbackCurrent(socket)) return;
     if (!isCurrent()) return;
-    sbLog.e(StackTrace.current, 'e: $e');
+    sbLog.e(StackTrace.current);
     if (isDelayedConnecting && _connectionAttempt != null) {
       _failAttempt(e);
       return;
@@ -71,7 +71,7 @@ extension _NetworkConnection on ConnectionManager {
             }
           }
         } else {
-          final exception = WebSocketFailedException(message: e.toString());
+          final exception = WebSocketFailedException();
 
           chat.statManager.endWsConnectStat(
             hostUrl: url,
@@ -329,7 +329,7 @@ extension _NetworkConnection on ConnectionManager {
           await chat.commandManager.processCommand(command);
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, 'e: $e');
+        sbLog.e(StackTrace.current);
         rethrow;
       }
     }, (e, s) {
@@ -345,14 +345,14 @@ extension _NetworkConnection on ConnectionManager {
   Future<void> _onWebSocketError(Object e) async {
     if (!isCallbackCurrent(callbackSocket)) return;
     _callbackSdkAttempt?.closed(error: e);
-    _failPendingLogin(WebSocketFailedException(message: e.toString(),
+    _failPendingLogin(WebSocketFailedException(
         sendStage: SendStage.afterWrite));
     // Immediately fail pending ACK completers so messages go to auto-resend
     // without waiting for the full ACK timeout (webSocketTimeout = 30s).
     // This is especially important on iOS where the watchdog detects a dead
     // socket via the error path (not the clean close path).
     chat.commandManager.clearCompleterMap(
-      e: WebSocketFailedException(message: e.toString()),
+      e: WebSocketFailedException(),
     );
     if (_recovery != null || _preserveRecoverySession) {
       _failAttempt(e);
@@ -514,7 +514,7 @@ extension _ConnectionRecovery on ConnectionManager {
     _sdkAttempt?.closed();
     webSocketClient = _createWebSocketClient();
     previous.close().catchError((Object error, StackTrace stack) {
-      sbLog.e(stack, error.toString());
+      sbLog.e(stack);
       return false;
     });
   }

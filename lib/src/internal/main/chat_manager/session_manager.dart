@@ -165,7 +165,7 @@ class SessionManager {
   // Set a `path` to store session key.
   // Recommend to set your own path to store this path for security purpose
   void setSessionKeyPath(String path) {
-    sbLog.d(StackTrace.current, 'path: $path');
+    sbLog.d(StackTrace.current);
     _savedKey = null;
     _sessionKeyPath = path;
   }
@@ -173,7 +173,7 @@ class SessionManager {
   // Set a `path` to store user id key.
   // Recommend to set your own path to store this path for security purpose
   void setUserIdKeyPath(String path) {
-    sbLog.d(StackTrace.current, 'path: $path');
+    sbLog.d(StackTrace.current);
     _userIdKeyPath = path;
   }
 
@@ -286,7 +286,7 @@ class SessionManager {
         _discardRefresh(refresh);
         return;
       }
-      sbLog.e(StackTrace.current, 'e: $error');
+      sbLog.e(StackTrace.current);
       if (error is SendbirdException && error.code == SendbirdError.accessTokenNotValid) {
         _refresh = null;
         final ownsTransition = _chat.connectionManager.requireAuthentication();
@@ -445,7 +445,7 @@ class SessionManager {
         _discardRefresh(operation);
         return;
       }
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _flushUpdateSessionCompleterList(operation, e: SessionKeyRefreshFailedException());
       _refresh = null;
       _handleRefreshFailure(e);

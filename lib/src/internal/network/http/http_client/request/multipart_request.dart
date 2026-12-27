@@ -33,7 +33,7 @@ class MultipartRequest extends http.MultipartRequest {
         reasonPhrase: response.reasonPhrase,
       );
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       client.close();
       rethrow;
     }

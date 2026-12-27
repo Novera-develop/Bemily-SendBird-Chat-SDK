@@ -7,7 +7,7 @@ extension BaseChannelMetaCounters on BaseChannel {
   /// Creates meta counters. This can be used to customize the channel.
   Future<Map<String, int>> createMetaCounters(
       Map<String, int> metaCounters) async {
-    sbLog.i(StackTrace.current, 'metaCounters: $metaCounters');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaCounters.isEmpty) {
@@ -26,7 +26,7 @@ extension BaseChannelMetaCounters on BaseChannel {
 
   /// Gets meta counters.
   Future<Map<String, int>> getMetaCounters(List<String> keys) async {
-    sbLog.i(StackTrace.current, 'keys: $keys');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (keys.isEmpty) {
@@ -60,7 +60,7 @@ extension BaseChannelMetaCounters on BaseChannel {
   /// Updates meta counters.
   Future<Map<String, int>> updateMetaCounters(
       Map<String, int> metaCounters) async {
-    sbLog.i(StackTrace.current, 'metaCounters: $metaCounters');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaCounters.isEmpty) {
@@ -82,7 +82,7 @@ extension BaseChannelMetaCounters on BaseChannel {
   /// This increases atomically the keyed meta counter by the specified value.
   Future<Map<String, int>> increaseMetaCounters(
       Map<String, int> metaCounters) async {
-    sbLog.i(StackTrace.current, 'metaCounters: $metaCounters');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaCounters.isEmpty) {
@@ -104,7 +104,7 @@ extension BaseChannelMetaCounters on BaseChannel {
   /// This decreases atomically the keyed meta counter by the specified value.
   Future<Map<String, int>> decreaseMetaCounters(
       Map<String, int> metaCounters) async {
-    sbLog.i(StackTrace.current, 'metaCounters: $metaCounters');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaCounters.isEmpty) {

@@ -82,7 +82,7 @@ class AppInfo {
   /// Checks whether the emoji list needs to be updated.
   bool needUpdateEmoji(String prevEmojiHash) {
     final result = emojiHash != prevEmojiHash;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 

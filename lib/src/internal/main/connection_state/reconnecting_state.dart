@@ -18,7 +18,7 @@ class ReconnectingState extends BaseConnectionState {
     String? apiHost,
     String? wsHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     if (chat.connectionManager.matchesSessionCredentials(userId,
             accessToken: accessToken, apiHost: apiHost, wsHost: wsHost) &&
         chat.chatContext.loginCompleter != null &&

@@ -239,7 +239,7 @@ class BaseMessage extends RootMessage {
       result = true;
     }
 
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -261,7 +261,7 @@ class BaseMessage extends RootMessage {
 
   /// Returns [MessageMetaArray] list which is filtered by given metaArrayKeys.
   List<MessageMetaArray> getMetaArrays(List<String> keys) {
-    sbLog.i(StackTrace.current, 'keys: $keys');
+    sbLog.i(StackTrace.current);
 
     if (keys.isEmpty) {
       throw InvalidParameterException();
@@ -274,7 +274,7 @@ class BaseMessage extends RootMessage {
 
   /// Applies `ReactionEvent` to message.
   bool applyReactionEvent(ReactionEvent event) {
-    sbLog.i(StackTrace.current, 'event.key: ${event.key}');
+    sbLog.i(StackTrace.current);
 
     try {
       if (event.messageId != messageId) {
@@ -306,7 +306,7 @@ class BaseMessage extends RootMessage {
         return false;
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
     }
     return false;
   }
@@ -316,7 +316,7 @@ class BaseMessage extends RootMessage {
     MessageRetrievalParams params, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'params.messageId: ${params.messageId}');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     if (params.messageId <= 0) throw InvalidParameterException();
@@ -367,8 +367,7 @@ class BaseMessage extends RootMessage {
   /// [event] from [BaseChannelHandler.onThreadInfoUpdated].
   /// Return `true` if the event has been applied successfully.
   bool applyThreadInfoUpdateEvent(ThreadInfoUpdateEvent event) {
-    sbLog.i(
-        StackTrace.current, 'event.parentMessageId: ${event.targetMessageId}');
+    sbLog.i(StackTrace.current);
 
     if (messageId != event.targetMessageId) return false;
     if (threadInfo == null) {
@@ -390,8 +389,7 @@ class BaseMessage extends RootMessage {
     ScheduledMessageRetrievalParams params, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current,
-        'params.scheduledMessageId: ${params.scheduledMessageId}');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     return await chat.apiClient.send<BaseMessage>(

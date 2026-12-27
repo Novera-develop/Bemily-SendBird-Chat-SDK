@@ -101,7 +101,7 @@ extension ChatPush on Chat {
   }
 
   Future<void> setPushTemplate(String name) async {
-    sbLog.i(StackTrace.current, 'name: $name');
+    sbLog.i(StackTrace.current);
     if (name.isEmpty) throw InvalidParameterException();
     return await apiClient.send(UserPushTemplateSetRequest(this, name));
   }

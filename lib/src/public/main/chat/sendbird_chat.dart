@@ -177,14 +177,14 @@ class SendbirdChat {
   /// True if SDK has been initialized.
   bool isInitialized() {
     final result = _chat.isInitialized();
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   /// Returns current application id.
   String? getApplicationId() {
     final result = _chat.getApplicationId();
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -197,7 +197,7 @@ class SendbirdChat {
   /// To send additional User-Agent information please set the version information.
   /// This will be set pre-defined keys only.
   void addExtension(String key, String version) {
-    sbLog.i(StackTrace.current, 'key: $key, version: $version');
+    sbLog.i(StackTrace.current);
     _chat.addExtension(key, version);
   }
 
@@ -237,7 +237,7 @@ class SendbirdChat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
     return _chat.getMyGroupChannelChangeLogs(params,
         token: token, timestamp: timestamp);
   }
@@ -249,7 +249,7 @@ class SendbirdChat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
     return _chat.getMyFeedChannelChangeLogs(params,
         token: token, timestamp: timestamp);
   }
@@ -264,7 +264,7 @@ class SendbirdChat {
   /// Sends mark as read to joined `GroupChannel`s.
   /// This method has rate limit. You can send one request per second.
   Future<void> markAsRead({required List<String> channelUrls}) async {
-    sbLog.i(StackTrace.current, 'channelUrls: $channelUrls');
+    sbLog.i(StackTrace.current);
     await _chat.markAsRead(channelUrls: channelUrls);
   }
 
@@ -272,13 +272,13 @@ class SendbirdChat {
   /// [data] is the payload data from the push.
   /// Delivery receipt is a premium feature.
   Future<void> markAsDelivered({required Map<String, dynamic> data}) async {
-    sbLog.i(StackTrace.current, 'data: $data');
+    sbLog.i(StackTrace.current);
     await _chat.markAsDelivered(data: data);
   }
 
   /// Gets the number of my `GroupChannel`s.
   Future<int> getGroupChannelCount(MyMemberStateFilter filter) async {
-    sbLog.i(StackTrace.current, 'filter: $filter');
+    sbLog.i(StackTrace.current);
     return await _chat.getGroupChannelCount(filter);
   }
 
@@ -286,7 +286,7 @@ class SendbirdChat {
   Future<int> getTotalUnreadChannelCount(
       [GroupChannelTotalUnreadChannelCountParams? params]) async {
     final result = await _chat.getTotalUnreadChannelCount(params);
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -296,7 +296,7 @@ class SendbirdChat {
     final result = await _chat.getTotalUnreadMessageCount(
       groupChannelParams: groupChannelParams,
     );
-    sbLog.i(StackTrace.current, 'return: ${result.totalCountForGroupChannels}');
+    sbLog.i(StackTrace.current);
     return result.totalCountForGroupChannels;
   }
 
@@ -308,7 +308,7 @@ class SendbirdChat {
       [GroupChannelTotalUnreadMessageCountParams? params]) async {
     final result =
         await _chat.getTotalUnreadMessageCount(groupChannelParams: params);
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -323,7 +323,7 @@ class SendbirdChat {
       groupChannelParams: groupChannelParams,
       feedChannelParams: feedChannelParams,
     );
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -331,28 +331,28 @@ class SendbirdChat {
   Future<GroupChannelUnreadItemCount> getUnreadItemCount(
       List<UnreadItemKey> keys) async {
     final result = await _chat.getUnreadItemCount(keys);
-    sbLog.i(StackTrace.current, 'keys: $keys, return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   /// Gets the subscribed total number of unread message of all `GroupChannel`s the current user has joined.
   int get getSubscribedTotalUnreadMessageCount {
     final result = _chat.subscribedTotalUnreadMessageCount;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   /// Gets the total number of unread message of `GroupChannel`s with subscribed custom types.
   int get getSubscribedCustomTypeTotalUnreadMessageCount {
     final result = _chat.subscribedCustomTypeTotalUnreadMessageCount;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   /// Gets the number of unread message of `GroupChannel` with subscribed custom type.
   int? getSubscribedCustomTypeUnreadMessageCount(String customType) {
     final result = _chat.subscribedCustomTypeUnreadMessageCount(customType);
-    sbLog.i(StackTrace.current, 'customType: $customType, return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -361,7 +361,7 @@ class SendbirdChat {
     TotalScheduledMessageCountParams? params,
   }) async {
     final result = await _chat.getTotalScheduledMessageCount(params: params);
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -378,7 +378,7 @@ class SendbirdChat {
     String? apiHost,
     String? wsHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
 
     return await _chat.connect(
       userId,
@@ -391,7 +391,7 @@ class SendbirdChat {
 
   /// Disconnects from SendbirdChat.
   Future<void> disconnect() async {
-    sbLog.i(StackTrace.current, 'userId: ${_chat.chatContext.currentUserId}');
+    sbLog.i(StackTrace.current);
     await _chat.disconnect();
   }
 
@@ -412,14 +412,14 @@ class SendbirdChat {
   /// The last connected timestamp.
   int? getLastConnectedAt() {
     final result = _chat.getLastConnectedAt();
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   /// Gets the SDK socket connection state.
   MyConnectionState getConnectionState() {
     final result = _chat.getConnectionState();
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -628,7 +628,7 @@ class SendbirdChat {
   /// `message` of push notification will be replaced by the content you've set on
   /// [Sendbird Dashboard](https://dashboard.sendbird.com).
   Future<void> setPushTemplate(String name) async {
-    sbLog.i(StackTrace.current, 'name: $name');
+    sbLog.i(StackTrace.current);
     return await _chat.setPushTemplate(name);
   }
 
@@ -656,7 +656,7 @@ class SendbirdChat {
     List<String>? preferredLanguages,
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, 'nickname: $nickname');
+    sbLog.i(StackTrace.current);
     await _chat.updateCurrentUserInfo(
       nickname: nickname,
       profileFileInfo: profileFileInfo,
@@ -668,14 +668,14 @@ class SendbirdChat {
   /// Blocks the specified `User` ID.
   /// Blocked `User` cannot send messages to the blocker.
   Future<User> blockUser(String userId) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     return await _chat.blockUser(userId);
   }
 
   /// Unblocks the specified `User` ID.
   /// Unblocked `User` cannot send messages to the ex-blocker.
   Future<void> unblockUser(String userId) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     await _chat.unblockUser(userId);
   }
 
@@ -805,7 +805,7 @@ class SendbirdChat {
     String? accessToken,
     String? apiHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
 
     return await _chat.authenticateFeed(
       userId,

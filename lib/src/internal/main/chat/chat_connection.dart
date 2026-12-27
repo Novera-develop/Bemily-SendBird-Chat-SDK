@@ -11,7 +11,7 @@ extension ChatConnection on Chat {
     String? wsHost,
     bool reconnect = false,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     listenAppLifecycleState(); // Check
 
     if (userId.isEmpty) {
@@ -29,12 +29,12 @@ extension ChatConnection on Chat {
   }
 
   Future<void> disconnect() async {
-    sbLog.i(StackTrace.current, 'userId: ${chatContext.currentUserId}');
+    sbLog.i(StackTrace.current);
     return await connectionManager.disconnect(logout: true);
   }
 
   Future<bool> reconnect({bool reset = false}) async {
-    sbLog.i(StackTrace.current, 'userId: ${chatContext.currentUserId}');
+    sbLog.i(StackTrace.current);
 
     if (reset) {
       statManager.appendWsDisconnectStat(
@@ -49,7 +49,7 @@ extension ChatConnection on Chat {
 
   int? getLastConnectedAt() {
     final result = chatContext.lastConnectedAt;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 

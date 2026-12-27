@@ -91,7 +91,7 @@ class User {
   /// createMetaData
   Future<Map<String, String>> createMetaData(
       Map<String, String> metaDataMap) async {
-    sbLog.i(StackTrace.current, 'metaDataMap: $metaDataMap');
+    sbLog.i(StackTrace.current);
 
     if (metaDataMap.isEmpty) {
       throw InvalidParameterException();
@@ -107,7 +107,7 @@ class User {
   /// updateMetaData
   Future<Map<String, String>> updateMetaData(
       Map<String, String> metaDataMap) async {
-    sbLog.i(StackTrace.current, 'metaDataMap: $metaDataMap');
+    sbLog.i(StackTrace.current);
 
     if (metaDataMap.isEmpty) {
       throw InvalidParameterException();
@@ -122,7 +122,7 @@ class User {
 
   /// deleteMetaData
   Future<void> deleteMetaData(String key) async {
-    sbLog.i(StackTrace.current, 'key: $key');
+    sbLog.i(StackTrace.current);
 
     if (key.isEmpty) {
       throw InvalidParameterException();

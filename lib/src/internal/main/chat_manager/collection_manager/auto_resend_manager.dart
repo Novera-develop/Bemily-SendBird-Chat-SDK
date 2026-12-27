@@ -101,7 +101,7 @@ class AutoResendManager {
         if (_stoppingChatIds.contains(chatId)) break;
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, e.toString());
+      sbLog.e(StackTrace.current);
     }
 
     _stoppingChatIds.remove(chatId);

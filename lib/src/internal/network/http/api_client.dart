@@ -168,7 +168,7 @@ class ApiClient {
 
       return res as T;
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
 
       if (e is SendbirdException) {
         _statManager?.endApiResultStat(
@@ -182,8 +182,8 @@ class ApiClient {
         rethrow;
       } else {
         final exception = e is TimeoutException
-            ? NetworkErrorException(message: e.toString())
-            : RequestFailedException(message: e.toString(),
+            ? NetworkErrorException()
+            : RequestFailedException(
                 isTransientTransport: e is io.SocketException || e is io.HttpException ||
                     e is http.ClientException);
 

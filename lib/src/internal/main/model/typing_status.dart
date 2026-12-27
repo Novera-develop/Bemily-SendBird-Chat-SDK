@@ -62,7 +62,7 @@ class TypingStatus implements Cacheable {
 
         channel.chat.eventManager.notifyChannelTypingStatusUpdated(channel);
       } catch (e) {
-        sbLog.w(StackTrace.current, e.toString());
+        sbLog.w(StackTrace.current);
       }
     });
   }

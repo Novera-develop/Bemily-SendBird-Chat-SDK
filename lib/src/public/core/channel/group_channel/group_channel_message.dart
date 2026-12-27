@@ -12,8 +12,7 @@ extension GroupChannelMessage on GroupChannel {
     FileUploadHandler? fileUploadHandler,
     int? resendMessageId,
   }) {
-    sbLog.i(StackTrace.current,
-        'params.uploadableFileInfoList.length: ${params.uploadableFileInfoList.length}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (chat.currentUser == null) {
@@ -322,7 +321,7 @@ extension GroupChannelMessage on GroupChannel {
       chat.setUploadTask(pendingFileMessage.requestId!, task);
       chat.setMessageQueue(channelUrl, queue);
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       if (isCanceled) return;
       // Timeout already handled: handlers + events were fired in onTimeout.
       if (isHandled) return;
@@ -390,7 +389,7 @@ extension GroupChannelMessage on GroupChannel {
     MultipleFilesMessageHandler? handler,
     FileUploadHandler? fileUploadHandler,
   }) {
-    sbLog.i(StackTrace.current, 'message.requestId: ${message.requestId}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.sendingStatus != SendingStatus.failed &&

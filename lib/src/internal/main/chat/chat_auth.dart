@@ -8,7 +8,7 @@ extension ChatAuth on Chat {
     String? accessToken,
     String? apiHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     listenAppLifecycleState(); // Check
 
     if (chatContext.currentUser != null) {

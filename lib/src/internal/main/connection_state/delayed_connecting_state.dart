@@ -65,7 +65,7 @@ class DelayedConnectingState extends BaseConnectionState {
     String? apiHost,
     String? wsHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
 
     final e = ServerOverloadedException(
       message: message,

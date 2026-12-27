@@ -35,8 +35,7 @@ extension GroupChannelRead on GroupChannel {
   /// Returns the list of members who have read the message.
   List<Member> getReadMembers(BaseMessage message,
       {bool includeAllMembers = false}) {
-    // sbLog.i(StackTrace.current,
-    //     'messageId: ${message.messageId}, includeAllMembers: $includeAllMembers');
+    // sbLog.i(StackTrace.current);
 
     if (message is AdminMessage) return [];
     if (isSuper) return [];
@@ -60,8 +59,7 @@ extension GroupChannelRead on GroupChannel {
   /// Returns the list of members who haven't read the message.
   List<Member> getUnreadMembers(BaseMessage message,
       {bool includeAllMembers = false}) {
-    // sbLog.i(StackTrace.current,
-    //     'messageId: ${message.messageId}, includeAllMembers: $includeAllMembers');
+    // sbLog.i(StackTrace.current);
 
     if (message is AdminMessage) return [];
     if (isSuper) return [];
@@ -109,7 +107,7 @@ extension GroupChannelRead on GroupChannel {
   /// It will always be zero if the passed on message is an [AdminMessage], or if this channel is a super group channel.
   /// If there is no delivery status, returns null. (Delivery receipt is a premium feature.)
   List<Member>? getUndeliveredMembers(BaseMessage message) {
-    // sbLog.i(StackTrace.current, 'messageId: ${message.messageId}');
+    // sbLog.i(StackTrace.current);
 
     if (message is AdminMessage) return [];
     if (isSuper) return [];

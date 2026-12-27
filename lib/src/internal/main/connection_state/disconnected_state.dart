@@ -30,7 +30,7 @@ class DisconnectedState extends BaseConnectionState {
     String? apiHost,
     String? wsHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
 
     final result = chat.connectionManager.doConnect(
       userId,

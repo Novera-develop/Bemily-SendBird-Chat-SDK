@@ -27,7 +27,7 @@ extension BaseChannelModeration on BaseChannel {
     int seconds = -1,
     String? description,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userId.isEmpty) {
@@ -47,7 +47,7 @@ extension BaseChannelModeration on BaseChannel {
   /// Unbans `User`.
   /// Operators can unban `User` who has been banned from this channel.
   Future<void> unbanUser({required String userId}) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userId.isEmpty) {
@@ -69,7 +69,7 @@ extension BaseChannelModeration on BaseChannel {
     int seconds = -1,
     String? description,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userId.isEmpty) {
@@ -89,7 +89,7 @@ extension BaseChannelModeration on BaseChannel {
   /// Unmutes `User`.
   /// Unmuted `User`'s messages are again shown to current `User`.
   Future<void> unmuteUser({required String userId}) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userId.isEmpty) {
@@ -127,8 +127,7 @@ extension BaseChannelModeration on BaseChannel {
     required ReportCategory category,
     String? description,
   }) async {
-    sbLog.i(
-        StackTrace.current, 'message: ${message.message}, category: $category');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     final senderId = message.sender?.userId;
@@ -153,7 +152,7 @@ extension BaseChannelModeration on BaseChannel {
     required ReportCategory category,
     String? description,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId, category: $category');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     await chat.apiClient.send(UserReportRequest(

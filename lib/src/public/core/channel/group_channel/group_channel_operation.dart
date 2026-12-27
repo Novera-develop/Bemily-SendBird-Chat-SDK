@@ -6,7 +6,7 @@ part of 'group_channel.dart';
 extension GroupChannelOperation on GroupChannel {
   /// Invites `User`s top this channel.
   Future<void> invite(List<String> userIds) async {
-    sbLog.i(StackTrace.current, 'userIds: $userIds');
+    sbLog.i(StackTrace.current);
 
     if (userIds.isEmpty) {
       throw InvalidParameterException();
@@ -22,7 +22,7 @@ extension GroupChannelOperation on GroupChannel {
   /// Accepts the invitation sent to the current `User`.
   /// After the acceptance, the `User` will be joined to this `GroupChannel`.
   Future<void> acceptInvitation({String? accessCode}) async {
-    sbLog.i(StackTrace.current, 'accessCode: $accessCode');
+    sbLog.i(StackTrace.current);
 
     await chat.apiClient.send(GroupChannelInvitationAcceptRequest(
       chat,
@@ -41,7 +41,7 @@ extension GroupChannelOperation on GroupChannel {
 
   /// Joins this channel if this channel is public.
   Future<void> join({String? accessCode}) async {
-    sbLog.i(StackTrace.current, 'accessCode: $accessCode');
+    sbLog.i(StackTrace.current);
 
     await chat.apiClient.send(GroupChannelJoinRequest(
       chat,

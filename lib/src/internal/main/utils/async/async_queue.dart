@@ -61,7 +61,7 @@ class AsyncQueue<T> {
         try {
           res = await task.func(task.arg);
         } catch (e, s) {
-          sbLog.e(StackTrace.current, 'e: $e');
+          sbLog.e(StackTrace.current);
           caughtError = e;
           caughtStack = s;
         } finally {
@@ -78,7 +78,7 @@ class AsyncQueue<T> {
         try {
           await task.func();
         } catch (e, s) {
-          sbLog.e(StackTrace.current, 'e: $e');
+          sbLog.e(StackTrace.current);
           caughtError = e;
           caughtStack = s;
         } finally {

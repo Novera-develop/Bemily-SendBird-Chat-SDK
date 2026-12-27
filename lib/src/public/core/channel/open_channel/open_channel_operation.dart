@@ -14,10 +14,7 @@ extension OpenChannelOperation on OpenChannel {
     participantCount = result?.payload['participant_count'];
 
     chat.chatContext.enteredOpenChannelUrls.add(channelUrl);
-    sbLog.i(
-      StackTrace.current,
-      '[add()] enteredOpenChannels: ${chat.chatContext.enteredOpenChannelUrls.length}',
-    );
+    sbLog.i(StackTrace.current);
   }
 
   /// Exits from this channel.
@@ -31,9 +28,6 @@ extension OpenChannelOperation on OpenChannel {
 
     removeFromCache(chat);
     chat.chatContext.enteredOpenChannelUrls.remove(channelUrl);
-    sbLog.i(
-      StackTrace.current,
-      '[remove()] enteredOpenChannels: ${chat.chatContext.enteredOpenChannelUrls.length}',
-    );
+    sbLog.i(StackTrace.current);
   }
 }
