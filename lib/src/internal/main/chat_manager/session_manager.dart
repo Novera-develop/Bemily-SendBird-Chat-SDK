@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:encrypt/encrypt.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
@@ -357,40 +356,16 @@ class SessionManager {
 
   Future<String?> _restore(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    try {
-      final version = prefs.getString(_versionPath);
-      if (version != null) {
-        final stored = await _store.read(_sessionKeyPath).timeout(_storageTimeout);
-        if (stored == null) return null;
-        final record = jsonDecode(stored) as Map<String, dynamic>;
-        if (record[_ownerField] != userId || record[_versionField] != version) {
-          return null;
-        }
-        return record[_keyField] as String?;
-      }
-      final legacy = _decryptSessionKey(prefs, userId);
-      if (legacy == null) return null;
-      await _save(prefs, userId, legacy);
-      return legacy;
-    } finally {
-      await _removeLegacy(prefs);
+    await _removeLegacy(prefs);
+    final version = prefs.getString(_versionPath);
+    if (version == null) return null;
+    final stored = await _store.read(_sessionKeyPath).timeout(_storageTimeout);
+    if (stored == null) return null;
+    final record = jsonDecode(stored) as Map<String, dynamic>;
+    if (record[_ownerField] != userId || record[_versionField] != version) {
+      return null;
     }
-  }
-
-  String? _decryptSessionKey(SharedPreferences prefs, String userId) {
-    final encryptedUserId = prefs.getString(_userIdKeyPath);
-    final encryptedSessionKey = prefs.getString(_sessionKeyPath);
-    if (encryptedUserId == null || encryptedSessionKey == null) return null;
-    final prefix = base64.decode(encryptedUserId);
-    final owner = utf8.encode(userId);
-    const start = 0;
-    for (var i = start; i < prefix.length && i < owner.length; i++) {
-      if (prefix[i] != owner[i]) return null;
-    }
-    final key = Key.fromUtf8(encryptedUserId);
-    final iv = IV.fromUtf8(encryptedUserId);
-    final encrypter = Encrypter(AES(key));
-    return encrypter.decrypt(Encrypted.fromBase64(encryptedSessionKey), iv: iv);
+    return record[_keyField] as String?;
   }
 
   Future<void> _applyRefreshedSessionKey(Map<String, dynamic> payload,

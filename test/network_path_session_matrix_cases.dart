@@ -7,6 +7,7 @@ class _MemoryKeys implements SessionKeyStore {
   final values = <String, String>{};
   int reads = _none;
   bool failRead = false;
+  bool failDelete = false;
   Completer<void>? writeGate;
 
   @override
@@ -24,6 +25,7 @@ class _MemoryKeys implements SessionKeyStore {
 
   @override
   Future<void> delete(String path) async {
+    if (failDelete) throw StateError(_cacheSessionStage);
     values.remove(path);
   }
 }
@@ -83,25 +85,74 @@ void _registerNf5Tests() {
     expect(prefs.containsKey(_nf5PrefsUser), isFalse);
   });
 
-  testWidgets('P3 legacy restore migrates once and removes both entries', (tester) async {
-    final h = _Nf5Harness(tester);
+  const prefixLength = 16;
+  const sameAccount = 'same account';
+  const legacyFixtures = {
+    sameAccount: MapEntry(_userId, 'GXy6ivsRDUXNVsm38D7IMC3Q2xS1k0zjItVQLgaXY2E='),
+    'shared prefix': MapEntry('network-path-other', 'GXy6ivsRDUXNVsm38CTPPTqt2hW0kk3iI9RRLweWYmA='),
+    'different account': MapEntry('different-fixture-user', 'ervCcD6eLpblSswX7xW+XfHl/v8BUjO+7qU9OeR80QY='),
+  };
+  Future<SharedPreferences> withLegacyKey([String scenario = sameAccount]) async {
     final prefs = await SharedPreferences.getInstance();
-    const prefixLength = 16;
-    final prefix = base64.encode(utf8.encode(_userId)).substring(_none, prefixLength);
-    final cipher = legacy.Encrypter(legacy.AES(legacy.Key.fromUtf8(prefix)));
+    final fixture = legacyFixtures[scenario]!;
+    final prefix = base64.encode(utf8.encode(fixture.key)).substring(_none, prefixLength);
     await prefs.setString(_nf5PrefsUser, prefix);
-    await prefs.setString(_nf5PrefsKey,
-        cipher.encrypt(_nextSessionKey, iv: legacy.IV.fromUtf8(prefix)).base64);
-    h.fixture.chat.chatContext.sessionKey = null;
-    expect(await h.sessions.getSessionKey(cache: false), _nextSessionKey);
-    expect(prefs.containsKey(_nf5PrefsKey), isFalse);
-    expect(prefs.containsKey(_nf5PrefsUser), isFalse);
-    expect(h.keys.values.containsKey(_nf5PrefsKey), isTrue);
-    expect(await h.sessions.getSessionKey(), _nextSessionKey);
-    await h.sessions.setSessionKey(null);
-    expect(await h.sessions.getSessionKey(), isNull);
-    expect(h.keys.values, isEmpty);
-  });
+    await prefs.setString(_nf5PrefsKey, fixture.value);
+    return prefs;
+  }
+
+  for (final scenario in legacyFixtures.keys) {
+    testWidgets('P3 discard legacy key before cached login: $scenario',
+        (tester) async {
+      final h = _Nf5Harness(tester);
+      final fixture = h.fixture;
+      final storage = _RecoveryDB(fixture.chat, _cacheSessionStage);
+      fixture.chat.dbManager = _RecoveryManager(fixture.chat, storage);
+      final prefs = await withLegacyKey(scenario);
+      fixture.chat.chatContext
+        ..sessionKey = null
+        ..accessToken = _firstAccessToken;
+      fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+      final pending = fixture.chat.connect(_userId, accessToken: _firstAccessToken);
+      await _flush(tester);
+      fixture.sockets.last.failConnect(WebSocketFailedException());
+      await _flush(tester);
+      expect(await pending, same(storage.user));
+      expect(fixture.chat.chatContext.sessionKey == null, isTrue);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      expect(h.keys.values, isEmpty);
+      expect(h.keys.reads, _none);
+      expect(fixture.starts, _two);
+      expect(fixture.sockets.last.loginAccessToken == _firstAccessToken, isTrue);
+      expect(fixture.sockets.last.loginSessionKey, isNull);
+      await fixture.sockets.last.login();
+      await _flush(tester);
+      expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+    });
+  }
+
+  for (final failDelete in _hookModes) {
+    testWidgets('P3 logout invalidates stored sessions deleteFailure=$failDelete',
+        (tester) async {
+      final h = _Nf5Harness(tester);
+      final prefs = await withLegacyKey();
+      await h.sessions.setSessionKey(_nextSessionKey);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      await withLegacyKey();
+      h.keys.failDelete = failDelete;
+      await h.fixture.chat.disconnect();
+      await _flush(tester);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      expect(h.keys.values.isNotEmpty, failDelete);
+      h.fixture.chat.chatContext.currentUserId = _userId;
+      final restarted = SessionManager(chat: h.fixture.chat);
+      expect(await restarted.getSessionKey(), isNull);
+      expect(h.keys.reads, _none);
+    });
+  }
 
   testWidgets('P3 default secure store rejects a key from a previous installation',
       (tester) async {

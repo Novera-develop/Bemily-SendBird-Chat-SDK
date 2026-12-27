@@ -113,6 +113,23 @@ void main() {
     expect((await db.getUser(_self))!.nickname, _text);
   });
 
+  test('P3 오프라인 복귀에서 옛 키를 버리고 저장한 목록을 유지한다', () async {
+    const oldKey = 'com.sendbird.chat.session_key_$_appId';
+    const oldUser = 'com.sendbird.chat.user_id_$_appId';
+    final chat = await _openOldFile(savedVersion: _version);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(oldKey, _room);
+    await prefs.setString(oldUser, _self);
+    chat.chatContext.currentUserId = _self;
+    final user = await chat.dbManager.getLoginInfoByException(
+        _self, WebSocketFailedException());
+    expect(user?.userId, _self);
+    expect(chat.chatContext.sessionKey, isNull);
+    expect(prefs.containsKey(oldKey), isFalse);
+    expect(prefs.containsKey(oldUser), isFalse);
+    await _expectRows(chat.dbManager);
+  });
+
   test('비우지 않아도 옛 파일의 구조는 그대로 읽힌다', () async {
     await _expectRows((await _openOldFile(savedVersion: _version)).dbManager);
   });

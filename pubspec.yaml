@@ -21,7 +21,6 @@ dependencies:
   uuid: '>=3.0.7 <5.0.0'
   json_annotation: ^4.8.1
   flutter_secure_storage: ^8.1.0
-  encrypt: ^5.0.1
   shared_preferences: ^2.2.2
   http: '>=0.13.6 <2.0.0'
   logger: '>=1.4.0 <3.0.0'

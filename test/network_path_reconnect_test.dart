@@ -8,7 +8,6 @@ import 'package:sendbird_chat_sdk/src/internal/db/schema/message/c_user_message.
 import 'package:sendbird_chat_sdk/src/internal/db/schema/user/c_user.dart';
 import 'package:sendbird_chat_sdk/src/internal/db/schema/login/c_login.dart';
 
-import 'package:encrypt/encrypt.dart' as legacy;
 import 'package:fake_async/fake_async.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
