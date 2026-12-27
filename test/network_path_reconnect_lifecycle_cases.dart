@@ -222,6 +222,39 @@ void registerNetworkReconnectLifecycleTests() {
     await _flush(tester);
   });
 
+  testWidgets('P3 idle socket without pong expires even when another ping is due',
+      (tester) async {
+    final fixture = _Fixture(useTransport: true);
+    fixture.chat.chatContext.pingInterval = _one;
+    await fixture.connection.doReconnect(reset: true);
+    await _flush(tester);
+    final channel = fixture.channels.single;
+    channel.login();
+    await _flush(tester);
+    fixture.chat.chatContext.watchdogInterval = _two;
+    final key = fixture.authenticated.single.key;
+    await tester.pump(_pingTick);
+    await _flush(tester);
+    expect(channel.sink.writes, isNotEmpty);
+    await tester.pump(_pingTick);
+    await _flush(tester);
+    expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+    await tester.pump(_pingTick);
+    await _flush(tester);
+    final failures = fixture.events.where((event) =>
+        event.kind == SocketEventKind.authenticationFailed);
+    expect(failures.map((event) => event.key), [key]);
+    expect(fixture.connection.connectionSnapshot.authenticated, isFalse);
+    expect(fixture.channels, hasLength(_two));
+    fixture.channels.last.login();
+    await _flush(tester);
+    expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+    expect(fixture.authenticated.last.key, isNot(same(key)));
+    await fixture.connection.disconnect(logout: false);
+    fixture.dispose();
+    await _flush(tester);
+  });
+
   testWidgets('ordinary transport error emits one terminal event with the captured key',
       (tester) async {
     final fixture = _Fixture(useTransport: true);

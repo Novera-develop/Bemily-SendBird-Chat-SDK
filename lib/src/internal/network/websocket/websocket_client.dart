@@ -549,6 +549,7 @@ class WebSocketClient {
     _pingTimer?.cancel();
     _pingTimer =
         Timer.periodic(Duration(seconds: _chatContext.pingInterval), (timer) {
+      if (_watchdogTimer?.isActive == true) return;
       var now = DateTime.now().millisecondsSinceEpoch;
       if (now - _lastActiveAt >= (_chatContext.pingInterval - 1) * 1000) {
         _lastActiveAt = now;
