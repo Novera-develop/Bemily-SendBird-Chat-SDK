@@ -178,6 +178,7 @@ class ApiClient {
 
       _statManager?.endApiResultStat(
         endpoint: uri.toString(),
+        operation: request.runtimeType.toString(),
         method: request.method.name.toUpperCase(),
         success: true,
       );
@@ -189,10 +190,10 @@ class ApiClient {
       if (e is SendbirdException) {
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request.runtimeType.toString(),
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: e.code,
-          errorDescription: e.message,
         );
 
         rethrow;
@@ -205,10 +206,10 @@ class ApiClient {
 
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request.runtimeType.toString(),
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: exception.code,
-          errorDescription: exception.message,
         );
 
         throw exception;

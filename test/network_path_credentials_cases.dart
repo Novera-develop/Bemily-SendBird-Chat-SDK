@@ -73,6 +73,22 @@ void registerNetworkCredentialsTests() {
     expect(cleanHeaders, [true, true]);
   });
 
+  testWidgets('P3 unregister statistics omit device credentials', (tester) async {
+    final sdk = SendbirdChat.create();
+    await sdk.init(appId: _appId, options: SendbirdChatOptions(useCollectionCaching: false));
+    final chat = sdk.chat;
+    chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+    const empty = '{}';
+    chat.apiClient = ApiClient(chatContext: chat.chatContext, sessionManager: chat.sessionManager,
+        statManager: chat.statManager, client: MockClient((_) async => http.Response(empty, _u5gHttpOk)));
+    await sdk.unregisterPushToken(type: PushTokenType.fcm, token: _ackRequestId);
+    await _flush(tester);
+    final prefs = await SharedPreferences.getInstance();
+    final rows = prefs.getStringList(chat.statManager.defaultStatPrefs.prefDefaultStats);
+    expect(rows?.isNotEmpty, isTrue);
+    expect(rows?.any((s) => s.contains(_ackRequestId)), isFalse);
+  });
+
   for (final level in [LogLevel.error, LogLevel.info]) {
     testWidgets('P3 log safety $level', (tester) async {
       final fixture = _Fixture();

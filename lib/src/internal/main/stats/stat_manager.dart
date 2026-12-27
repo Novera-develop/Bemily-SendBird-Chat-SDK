@@ -775,10 +775,10 @@ class StatManager {
 
   void endApiResultStat({
     required String endpoint,
+    required String operation,
     required String method,
     required bool success,
     int? errorCode,
-    String? errorDescription,
   }) async {
     sbLog.d(StackTrace.current);
 
@@ -787,20 +787,24 @@ class StatManager {
 
     final latency = DateTime.now().millisecondsSinceEpoch - startTs;
 
-    if (endpoint.contains(UploadStatRequest.statUrl) ||
-        endpoint.contains(UploadNotificationStatRequest.statUrl)) {
+    final path = Uri.parse(endpoint).path;
+    final statEndpoint = path.endsWith(UploadStatRequest.statUrl)
+        ? UploadStatRequest.statUrl
+        : path.endsWith(UploadNotificationStatRequest.statUrl)
+            ? UploadNotificationStatRequest.statUrl
+            : null;
+    if (statEndpoint != null) {
       await Future.delayed(const Duration(milliseconds: 100)); // Check
     }
 
     await appendStat(
       type: StatUtils.getStatTypeString(StatType.apiResult),
       data: <String, dynamic>{
-        'endpoint': endpoint,
+        'endpoint': statEndpoint ?? operation,
         'method': method,
         'success': success,
         'latency': latency,
         'error_code': errorCode,
-        'error_description': errorDescription,
       },
     );
 
