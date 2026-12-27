@@ -200,6 +200,22 @@ void registerSessionRefreshHangTests() {
     await tester.pump(_settleLimit);
   });
 
+  testWidgets('P3 default session wait reports 800503 at the SDK deadline',
+      (tester) async {
+    final harness = _Harness(
+        (request, index) async => _json(_expiredBody, _httpBadRequest));
+    harness.chat.connectionManager.requireAuthentication();
+    harness.chat.sessionManager.createAccessTokenRequester();
+    final outcome = harness.send();
+    final elapsed = await _settle(tester, outcome);
+    _expectTerminated(outcome);
+    expect(elapsed, SendbirdChatOptions.defaultReconnectAttemptDeadline);
+    expect(outcome.error, isA<SessionRefreshTimeoutException>());
+    expect((outcome.error as SendbirdException).code, SendbirdError.sessionRefreshTimeout);
+    harness.dispose();
+    await tester.pump(_settleLimit);
+  });
+
   testWidgets('F1(b) credentials wait without requester answer hits the waiter deadline',
       (tester) async {
     // No refresh REST is ever sent here, so the recursion guard is irrelevant;
