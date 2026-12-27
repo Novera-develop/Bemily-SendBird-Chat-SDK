@@ -23,6 +23,7 @@ class _PendingUpload extends Fake implements MultipartRequest {
 class _MemoryKeys implements SessionKeyStore {
   final values = <String, String>{};
   int reads = _none;
+  bool failWrite = false;
   bool failRead = false;
   bool failDelete = false;
   bool deleting = false;
@@ -38,7 +39,10 @@ class _MemoryKeys implements SessionKeyStore {
 
   @override
   Future<void> write(String path, String value) async {
-    if (writeGate != null) await writeGate!.future;
+    if (writeGate != null) {
+      await writeGate!.future;
+      if (failWrite) throw StateError(_cacheSessionStage);
+    }
     values[path] = value;
   }
 
@@ -148,6 +152,50 @@ void _registerNf5Tests() {
     expect(h.keys.deleting, isTrue);
     expect(restored, isNull);
   });
+
+  for (final failWrite in <bool?>[null, ..._hookModes]) {
+    final logoutFirst = failWrite != null;
+    testWidgets('P3 reinit during a pending write logoutFirst=$logoutFirst failWrite=$failWrite', (tester) async {
+      final sdk = SendbirdChat.create();
+      final keys = _MemoryKeys()..failWrite = failWrite ?? false;
+      final options = SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: keys);
+      await sdk.init(appId: _appId, options: options);
+      sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+      final gate = keys.writeGate = Completer<void>();
+      final first = sdk.chat.sessionManager.setSessionKey(_nf2StaleKey);
+      await _flush(tester);
+      await tester.pump(_pingTick * _two);
+      await first;
+      keys.writeGate = null;
+      if (!logoutFirst) {
+        final queued = sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+        await _flush(tester);
+        await tester.pump(_pingTick * _two);
+        await queued;
+        await sdk.init(appId: _appId, options: options);
+      }
+      final logout = sdk.disconnect();
+      await _flush(tester);
+      await tester.pump(_pingTick * _two);
+      await logout;
+      if (logoutFirst) {
+        await sdk.init(appId: _appId, options: options);
+        sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+        final save = sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+        await _flush(tester);
+        await tester.pump(_pingTick * _two);
+        await save;
+      }
+      gate.complete();
+      await _flush(tester);
+      final read = Chat(appId: _appId, options: options);
+      read.connectionManager.setLoginInfo(fromWebSocket: false,
+          userId: logoutFirst ? _cachedUserId : _userId);
+      final restored = await read.sessionManager.getSessionKey();
+      expect(restored == _nextSessionKey, logoutFirst);
+      expect(keys.values.isEmpty, !logoutFirst);
+    });
+  }
 
   testWidgets('P3 persistence delayed write races new key', (tester) async {
     final h = _Nf5Harness(tester);

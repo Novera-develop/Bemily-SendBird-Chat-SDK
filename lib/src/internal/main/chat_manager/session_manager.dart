@@ -67,6 +67,11 @@ class _SecureSessionKeyStore implements SessionKeyStore {
   Future<void> delete(String path) => _storage.delete(key: path);
 }
 
+class _KeyOperations {
+  Future<void> pending = Future.value();
+  Object? write;
+}
+
 class SessionManager {
   late String _userIdKeyPath;
   late String _sessionKeyPath;
@@ -88,8 +93,7 @@ class SessionManager {
   SessionKeyStore get _store =>
       _chat.chatContext.options.sessionKeyStore ?? const _SecureSessionKeyStore();
   SessionKeyStore? _savedStore;
-  bool _deleting = false;
-  Future<void> _pending = Future.value();
+  static final _operations = <String, _KeyOperations>{};
   String? _savedOwner;
   String? _savedKey;
 
@@ -119,23 +123,23 @@ class SessionManager {
     _savedKey = null;
     _savedOwner = null;
     if (userId == null && !logout) return;
+    final path = _sessionKeyPath;
+    final queue = _operations[path] ??= _KeyOperations();
+    queue.write = write;
+    bool isCurrent() => identical(write, queue.write) &&
+        identical(write, _keyWriteIdentity) && path == _sessionKeyPath;
     final revoking = sessionKey == null ? _revokeVersion() : null;
-    await _enqueue(() async {
+    await _enqueue(path, queue, () async {
       if (sessionKey == null) {
-        _deleting = true;
-        try {
-          await revoking;
-          await store.delete(_sessionKeyPath);
-        } finally {
-          _deleting = false;
-        }
+        await revoking;
+        await store.delete(path);
       } else {
-        if (userId == null || !identical(write, _keyWriteIdentity)) return null;
+        if (userId == null || !isCurrent()) return null;
         final prefs = await SharedPreferences.getInstance();
         await _removeLegacy(prefs);
-        if (!identical(write, _keyWriteIdentity)) return null;
+        if (!isCurrent()) return null;
         await _save(store, prefs, userId, sessionKey);
-        if (identical(write, _keyWriteIdentity)) {
+        if (isCurrent()) {
           _savedStore = store;
           _savedOwner = userId;
           _savedKey = sessionKey;
@@ -162,10 +166,14 @@ class SessionManager {
     final socket = _chat.connectionManager.socketIdentity;
     final login = _chat.chatContext.loginCompleter;
     final userId = _chat.chatContext.currentUserId;
-    if (userId == null || _deleting) return null;
+    if (userId == null) return null;
+    final path = _sessionKeyPath;
+    final queue = _operations[path] ??= _KeyOperations();
+    if (queue.write != null) return null;
     final write = _keyWriteIdentity;
-    final decryptedSessionKey = await _enqueue(() => _restore(userId));
-    if (!identical(write, _keyWriteIdentity) ||
+    final decryptedSessionKey = await _enqueue(path, queue, () => _restore(userId));
+    if (queue.write != null || path != _sessionKeyPath ||
+        !identical(write, _keyWriteIdentity) ||
         !identical(socket, _chat.connectionManager.socketIdentity) ||
         !identical(login, _chat.chatContext.loginCompleter) ||
         userId != _chat.chatContext.currentUserId) return null;
@@ -348,9 +356,14 @@ class SessionManager {
 
   String get _versionPath => '$_sessionKeyPath$_versionSuffix';
 
-  Future<String?> _enqueue(Future<String?> Function() operation) {
-    final result = _pending.then((_) => operation()).onError<Object>((_, __) => null);
-    _pending = result.then<void>((_) {});
+  Future<String?> _enqueue(String path, _KeyOperations queue,
+      Future<String?> Function() operation) {
+    final result = queue.pending.then((_) => operation()).onError<Object>((_, __) => null);
+    final pending = result.then<void>((_) {});
+    queue.pending = pending;
+    pending.whenComplete(() {
+      if (identical(queue.pending, pending)) _operations.remove(path);
+    });
     return result.timeout(_storageTimeout, onTimeout: () => null);
   }
 
