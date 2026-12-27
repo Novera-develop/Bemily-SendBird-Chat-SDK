@@ -32,10 +32,17 @@ class AsyncQueue<T> {
 
     final completer = _completerMap.remove(hashCode);
     if (completer != null && !completer.isCompleted) {
-      if (_currentOperation?.onCancel != null) {
-        _currentOperation?.onCancel!();
-      }
+      final current = _currentOperation;
+      final task = current?.hashCode == hashCode
+          ? current!
+          : _operationQueue.firstWhere((operation) => operation.hashCode == hashCode);
+      _operationQueue.remove(task);
       completer.complete();
+      try {
+        task.onCancel?.call();
+      } catch (_) {
+        sbLog.e(StackTrace.current);
+      }
       return true;
     }
     return false;
@@ -61,7 +68,7 @@ class AsyncQueue<T> {
         try {
           res = await task.func(task.arg);
         } catch (e, s) {
-          sbLog.e(StackTrace.current, 'e: $e');
+          sbLog.e(StackTrace.current);
           caughtError = e;
           caughtStack = s;
         } finally {
@@ -78,7 +85,7 @@ class AsyncQueue<T> {
         try {
           await task.func();
         } catch (e, s) {
-          sbLog.e(StackTrace.current, 'e: $e');
+          sbLog.e(StackTrace.current);
           caughtError = e;
           caughtStack = s;
         } finally {
@@ -96,10 +103,11 @@ class AsyncQueue<T> {
   void cleanUp() {
     sbLog.d(StackTrace.current);
 
-    for (final operation in _operationQueue) {
+    final current = _currentOperation;
+    if (current != null) cancel(current.hashCode);
+    for (final operation in _operationQueue.toList()) {
       cancel(operation.hashCode);
     }
-    _operationQueue.removeWhere((element) => true);
     _currentOperation = null;
     _isScheduled = false;
   }

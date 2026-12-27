@@ -166,7 +166,7 @@ class FeedChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     final channel = chat.channelCache.find<FeedChannel>(channelKey: channelUrl);
@@ -176,15 +176,18 @@ class FeedChannel extends BaseChannel {
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await FeedChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getFeedChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
             channel.fromCache = true;
             channel.groupChannel.fromCache = true;
@@ -213,7 +216,7 @@ class FeedChannel extends BaseChannel {
     Chat? chat,
     bool dedup = false,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     final channel = await chat.apiClient.send<FeedChannel>(

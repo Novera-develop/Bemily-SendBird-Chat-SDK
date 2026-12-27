@@ -75,7 +75,7 @@ class FileCacheManager {
           await _chat.dbManager.upsertMessages([failedFileMessage]);
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, 'Failed to write cache file for iOS: $e');
+        sbLog.e(StackTrace.current);
       }
     }
   }
@@ -95,7 +95,7 @@ class FileCacheManager {
           cachedFile.deleteSync();
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, 'Failed to delete cache file for iOS: $e');
+        sbLog.e(StackTrace.current);
       }
     }
   }
@@ -119,12 +119,11 @@ class FileCacheManager {
           try {
             await _chat.dbManager.removeOldFailedMessages(filePathList);
           } catch (e) {
-            sbLog.e(StackTrace.current,
-                'Failed to remove failed messages with old cache files: $e');
+            sbLog.e(StackTrace.current);
           }
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, 'Failed to clean old cache files: $e');
+        sbLog.e(StackTrace.current);
       }
     }
   }
@@ -137,7 +136,7 @@ class FileCacheManager {
           cacheDir.deleteSync(recursive: true);
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, 'Failed to clear cache for iOS: $e');
+        sbLog.e(StackTrace.current);
       }
     }
   }

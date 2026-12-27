@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:isar_community/isar.dart';
 import 'package:sendbird_chat_sdk/src/internal/db/schema/channel/c_group_channel.dart';
@@ -12,6 +13,7 @@ import 'package:fake_async/fake_async.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart' hide EventDispatcher;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -20,6 +22,7 @@ import 'package:sendbird_chat_sdk/src/internal/db/db.dart';
 import 'package:sendbird_chat_sdk/src/internal/db/schema/login/login.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/command_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/connection_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/collection_manager/collection_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/network_reconnect_manager.dart';
@@ -39,6 +42,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/utils/async/async_queue.dart
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/api_client.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/api_request.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/multipart_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command_type.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_client.dart';
@@ -68,6 +72,7 @@ void main() {
   _registerBackgroundRecoveryTests();
   _registerSessionOwnershipTests();
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     await SharedPreferences.getInstance();
     await SendbirdChat().init(appId: _appId,

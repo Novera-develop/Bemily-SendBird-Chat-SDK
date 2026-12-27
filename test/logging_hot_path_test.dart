@@ -4,7 +4,6 @@ import 'package:sendbird_chat_sdk/sendbird_chat_sdk.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_cache/cache_service.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command_type.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_client.dart';
@@ -154,10 +153,6 @@ void main() {
           _userKey: {_userIdKey: _senderId, _nicknameKey: _senderId},
           _probeKey: probe,
         };
-      final expectedPayload = jsonEncoder.convert({
-        ...receive.payload,
-        _probeKey: _probeValue,
-      });
       await chat.commandManager.processCommand(receive);
       expect(handler.messages.single.messageId, _messageId);
       expect(handler.messages.single.message, _message);
@@ -165,10 +160,8 @@ void main() {
       expect(socket.sent.single, startsWith(CommandString.mack));
       encodeCounts.add(probe.encodes);
       if (level == Level.verbose) {
-        expect(printer.messages, contains(
-          '[CommandManager.processCommand] \n-[cmd] ${receive.cmd}'
-          '\n-[payload] $expectedPayload',
-        ));
+        expect(printer.messages.any((line) => line.contains(_message) ||
+            line.contains(_probeValue)), isFalse);
       }
       probe.encodes = _zero;
       final mack = Command(cmd: CommandString.mack)
@@ -197,13 +190,13 @@ void main() {
       await chat.commandManager.processCommand(read);
       expect(await pending, same(read));
       expect(outgoingProbe.encodes, _one);
-      expect(outgoingProbe.stringifications, level == Level.error ? _zero : _one);
+      expect(outgoingProbe.stringifications, _zero);
       expect(completed, isTrue);
       expect(channel.myLastRead, _timestamp);
       expect(channel.getCachedReadStatus(_channelUrl)[_userId], _timestamp);
       expect(handler.readChanges, _one);
       encodeCounts.add(probe.encodes);
-      expect(encodeCounts, everyElement(level == Level.error ? _zero : _one));
+      expect(encodeCounts, everyElement(_zero));
       if (level == Level.error) expect(printer.messages, isEmpty);
       await tester.pump(_batchFlush);
       await tester.pump(_afterTimeout);

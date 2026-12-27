@@ -9,7 +9,7 @@ extension BaseChannelMessageMetaArray on BaseChannel {
     BaseMessage message,
     List<String> keys,
   ) async {
-    sbLog.i(StackTrace.current, 'keys: $keys');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {
@@ -39,7 +39,7 @@ extension BaseChannelMessageMetaArray on BaseChannel {
     BaseMessage message,
     List<String> keys,
   ) async {
-    sbLog.i(StackTrace.current, 'keys: $keys');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {
@@ -69,7 +69,7 @@ extension BaseChannelMessageMetaArray on BaseChannel {
     BaseMessage message,
     List<MessageMetaArray> metaArrays,
   ) async {
-    sbLog.i(StackTrace.current, 'metaArrays: $metaArrays');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {
@@ -97,7 +97,7 @@ extension BaseChannelMessageMetaArray on BaseChannel {
     BaseMessage message,
     List<MessageMetaArray> metaArrays,
   ) async {
-    sbLog.i(StackTrace.current, 'metaArrays: $metaArrays');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {

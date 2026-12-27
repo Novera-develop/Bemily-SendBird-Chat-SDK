@@ -20,7 +20,6 @@ import 'package:sendbird_chat_sdk/src/internal/main/stats/model/default/ws_disco
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_type.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_utils.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/upload_notification_stat_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/upload_stat_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -244,15 +243,7 @@ class StatManager {
             await defaultStatPrefs.appendStat(stat);
           });
 
-          final logPrefix = '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},';
-          final statCount = await defaultStatPrefs.statCount;
-          sbLog.d(
-              StackTrace.current,
-              () => '$logPrefix'
-              ' defaultStatPrefs: $statCount,'
-              ' stat: \n${jsonEncoder.convert(stat.toJson())}');
+          sbLog.d(StackTrace.current);
 
           result = true;
         } else if (stat is DailyRecordStat) {
@@ -279,15 +270,7 @@ class StatManager {
             await defaultStatPrefs.appendStat(stat);
           });
 
-          final logPrefix = '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},';
-          final statCount = await defaultStatPrefs.statCount;
-          sbLog.d(
-              StackTrace.current,
-              () => '$logPrefix'
-              ' defaultStatPrefs: $statCount,'
-              ' stat: \n${jsonEncoder.convert(stat.toJson())}');
+          sbLog.d(StackTrace.current);
 
           await _checkToSendStats(stat);
           result = true;
@@ -352,7 +335,7 @@ class StatManager {
               try {
                 await _sendStats();
               } catch (e) {
-                sbLog.e(StackTrace.current, 'Error while sending stats: $e');
+                sbLog.e(StackTrace.current);
               } finally {
                 sendingTimer = null;
               }
@@ -473,8 +456,7 @@ class StatManager {
         // _checkLoginEvent. Uses `>` to trip on the (_maxRetryCount + 1)th
         // failure, matching Android/chat-js (retryCount > MAX). (CLNP-8835)
         _retryCount++;
-        sbLog.w(
-            StackTrace.current, 'e: ${e.toString()}, retryCount: $_retryCount');
+        sbLog.w(StackTrace.current);
         if (_retryCount > _maxRetryCount) {
           sbLog.w(StackTrace.current,
               'Stat upload failed $_retryCount times; switching to collectOnly');
@@ -512,13 +494,7 @@ class StatManager {
         await defaultStatPrefs.putStats(remainingDefaultStats);
         await dailyRecordStatPrefs.remove(dailyRecordStats);
 
-        sbLog.d(
-            StackTrace.current,
-            '[StatTest][Sent] deviceId: $deviceId,'
-            ' pendingDefaultStats: ${pendingDefaultStats.length},'
-            ' cachedDefaultStats: ${cachedDefaultStats.length},'
-            ' defaultStatPrefs: ${await defaultStatPrefs.statCount},'
-            ' dailyRecordStatPrefs: ${(await dailyRecordStatPrefs.stats).length}');
+        sbLog.d(StackTrace.current);
       } else if (wereNotificationStatsSent) {
         _currentMinStatCount = _initialMinStatCount;
 
@@ -528,13 +504,7 @@ class StatManager {
             .updateLastSentAt(DateTime.now().millisecondsSinceEpoch);
         await defaultStatPrefs.putStats(remainingDefaultStats);
 
-        sbLog.d(
-            StackTrace.current,
-            '[StatTest][NotificationStatsSent] deviceId: $deviceId,'
-            ' pendingDefaultStats: ${pendingDefaultStats.length},'
-            ' cachedDefaultStats: ${cachedDefaultStats.length},'
-            ' defaultStatPrefs: ${await defaultStatPrefs.statCount},'
-            ' dailyRecordStatPrefs: ${(await dailyRecordStatPrefs.stats).length}');
+        sbLog.d(StackTrace.current);
       }
     });
   }
@@ -680,13 +650,13 @@ class StatManager {
             .intersection(_sdkStatsAttributeTable.keys.toSet())
             .isNotEmpty ??
         false;
-    sbLog.d(StackTrace.current, 'result: $result');
+    sbLog.d(StackTrace.current);
     return result;
   }
 
   bool _isSdkStatsUploadAllowed() {
     final result = _chat.chatContext.appInfo?.allowSdkStatsUpload ?? false;
-    sbLog.d(StackTrace.current, 'result: $result');
+    sbLog.d(StackTrace.current);
     return result;
   }
 
@@ -772,7 +742,7 @@ class StatManager {
       _wsSpanConnected = false;
     }
 
-    sbLog.e(StackTrace.current, 'errorDescription: $errorDescription');
+    sbLog.e(StackTrace.current);
 
     await appendStat(
       type: StatUtils.getStatTypeString(StatType.wsDisconnect),
@@ -805,10 +775,10 @@ class StatManager {
 
   void endApiResultStat({
     required String endpoint,
+    required String operation,
     required String method,
     required bool success,
     int? errorCode,
-    String? errorDescription,
   }) async {
     sbLog.d(StackTrace.current);
 
@@ -817,20 +787,24 @@ class StatManager {
 
     final latency = DateTime.now().millisecondsSinceEpoch - startTs;
 
-    if (endpoint.contains(UploadStatRequest.statUrl) ||
-        endpoint.contains(UploadNotificationStatRequest.statUrl)) {
+    final path = Uri.parse(endpoint).path;
+    final statEndpoint = path.endsWith(UploadStatRequest.statUrl)
+        ? UploadStatRequest.statUrl
+        : path.endsWith(UploadNotificationStatRequest.statUrl)
+            ? UploadNotificationStatRequest.statUrl
+            : null;
+    if (statEndpoint != null) {
       await Future.delayed(const Duration(milliseconds: 100)); // Check
     }
 
     await appendStat(
       type: StatUtils.getStatTypeString(StatType.apiResult),
       data: <String, dynamic>{
-        'endpoint': endpoint,
+        'endpoint': statEndpoint ?? operation,
         'method': method,
         'success': success,
         'latency': latency,
         'error_code': errorCode,
-        'error_description': errorDescription,
       },
     );
 

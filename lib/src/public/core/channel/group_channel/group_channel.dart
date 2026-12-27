@@ -284,7 +284,7 @@ class GroupChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, () => 'channelUrl: $channelUrl');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     GroupChannel? channel =
@@ -298,15 +298,18 @@ class GroupChannel extends BaseChannel {
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await GroupChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getGroupChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
             final cached =
                 chat.channelCache.find<GroupChannel>(channelKey: channelUrl);
@@ -343,7 +346,9 @@ class GroupChannel extends BaseChannel {
     //+ [DBManager]
     if (chat.dbManager.isEnabled()) {
       if (chat.currentUser != null) {
+        final account = chat.chatContext.accountIdentity;
         final channel = await chat.dbManager.getGroupChannel(channelUrl);
+        if (!identical(account, chat.chatContext.accountIdentity)) return null;
         if (channel != null) {
           channel.fromCache = true;
           channel.saveToCache(chat);
@@ -371,7 +376,7 @@ class GroupChannel extends BaseChannel {
     Chat? chat,
     bool dedup = false,
   }) async {
-    sbLog.i(StackTrace.current, () => 'channelUrl: $channelUrl');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     final channel = await chat.apiClient.send<GroupChannel>(
@@ -403,7 +408,7 @@ class GroupChannel extends BaseChannel {
     ProgressHandler? progressHandler,
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, () => 'params.userIds: ${params.userIds}');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     final currentUserId = chat.chatContext.currentUserId ?? '';
@@ -425,7 +430,7 @@ class GroupChannel extends BaseChannel {
     GroupChannelUpdateParams params, {
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, () => 'params.name: ${params.name}');
+    sbLog.i(StackTrace.current);
 
     return await chat.apiClient.send<GroupChannel>(GroupChannelUpdateRequest(
       chat,

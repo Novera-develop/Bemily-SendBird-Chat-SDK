@@ -3,6 +3,58 @@ part of 'network_path_reconnect_test.dart';
 const _nf5PrefsKey = 'com.sendbird.chat.session_key_$_appId';
 const _nf5PrefsUser = 'com.sendbird.chat.user_id_$_appId';
 
+class _HeldChannelDb extends DBManager {
+  _HeldChannelDb(Chat chat) : super(chat: chat);
+  final result = Completer<GroupChannel?>();
+  @override
+  bool isEnabled() => true;
+  @override
+  Future<GroupChannel?> getGroupChannel(String channelUrl) => result.future;
+  @override
+  Future<void> clear() async {}
+}
+
+class _PendingUpload extends Fake implements MultipartRequest {
+  bool cancelled = false;
+  @override
+  void cancel() => cancelled = true;
+}
+
+class _MemoryKeys implements SessionKeyStore {
+  final values = <String, String>{};
+  int reads = _none;
+  bool failWrite = false;
+  bool failRead = false;
+  bool failDelete = false;
+  bool deleting = false;
+  Completer<void>? deleteGate;
+  Completer<void>? writeGate;
+
+  @override
+  Future<String?> read(String path) async {
+    reads++;
+    if (failRead) throw StateError(_cacheSessionStage);
+    return values[path];
+  }
+
+  @override
+  Future<void> write(String path, String value) async {
+    if (writeGate != null) {
+      await writeGate!.future;
+      if (failWrite) throw StateError(_cacheSessionStage);
+    }
+    values[path] = value;
+  }
+
+  @override
+  Future<void> delete(String path) async {
+    deleting = true;
+    if (deleteGate != null) await deleteGate!.future;
+    if (failDelete) throw StateError(_cacheSessionStage);
+    values.remove(path);
+  }
+}
+
 class _Nf5Collections extends CollectionManager {
   _Nf5Collections(Chat chat) : super(chat: chat);
   final gate = Completer<void>();
@@ -21,8 +73,11 @@ class _Nf5Harness {
   final api = _Nf2SessionApi();
   final handler = _Nf2SessionHandler();
   final connectionHandler = _Nf5ConnectionHandler();
+  _MemoryKeys get keys => fixture.chat.chatContext.options.sessionKeyStore as _MemoryKeys;
   _Nf5Harness(WidgetTester tester)
-      : fixture = _Fixture(wallClock: tester.binding.clock.now) {
+      : fixture = _Fixture(wallClock: tester.binding.clock.now,
+            chat: Chat(appId: _appId, options: SendbirdChatOptions(
+                useCollectionCaching: false, sessionKeyStore: _MemoryKeys()))) {
     connectionHandler.currentUser = () => fixture.chat.chatContext.currentUserId;
     addTearDown(fixture.dispose);
     fixture.chat.chatContext.apiHost = _nextApiHost;
@@ -46,7 +101,690 @@ class _Nf5Harness {
       fixture.sockets.last.data('$command${jsonEncode(payload)}');
 }
 
+class _FailingVersionPrefs extends InMemorySharedPreferencesStore {
+  _FailingVersionPrefs() : super.empty();
+  static const versionSuffix = '.version';
+  @override
+  Future<bool> remove(String key) async {
+    if (key.endsWith(versionSuffix)) throw StateError(versionSuffix);
+    return super.remove(key);
+  }
+}
+
+class _HeldUploadTransport extends http.BaseClient {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+  bool closed = false;
+  bool moved = false;
+  @override
+  void close() { closed = true; }
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final body = request.finalize();
+    started.complete();
+    await resume.future;
+    await for (final bytes in body) {
+      if (closed) break;
+      moved |= bytes.isNotEmpty;
+    }
+    return http.StreamedResponse(const Stream.empty(), _u5gHttpOk);
+  }
+}
+
 void _registerNf5Tests() {
+  const replyPage = 'channels';
+  const replyNext = 'next';
+  const replyTimestamp = 'ts';
+  const endPage = '';
+  testWidgets('P3 persistence version removal failure', (tester) async {
+    final h = _Nf5Harness(tester);
+    final old = SharedPreferencesStorePlatform.instance;
+    SharedPreferencesStorePlatform.instance = _FailingVersionPrefs();
+    addTearDown(() { SharedPreferencesStorePlatform.instance = old; });
+    await h.sessions.setSessionKey(_nextSessionKey);
+    await h.fixture.chat.disconnect();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(h.keys.deleting, isTrue);
+    expect(restored, isNull);
+  });
+
+  for (final failWrite in <bool?>[null, ..._hookModes]) {
+    final logoutFirst = failWrite != null;
+    testWidgets('P3 reinit during a pending write logoutFirst=$logoutFirst failWrite=$failWrite', (tester) async {
+      final sdk = SendbirdChat.create();
+      final keys = _MemoryKeys()..failWrite = failWrite ?? false;
+      final options = SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: keys);
+      await sdk.init(appId: _appId, options: options);
+      sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+      final gate = keys.writeGate = Completer<void>();
+      final first = sdk.chat.sessionManager.setSessionKey(_nf2StaleKey);
+      await _flush(tester);
+      await tester.pump(_pingTick * _two);
+      await first;
+      keys.writeGate = null;
+      if (!logoutFirst) {
+        final queued = sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+        await _flush(tester);
+        await tester.pump(_pingTick * _two);
+        await queued;
+        await sdk.init(appId: _appId, options: options);
+      }
+      final logout = sdk.disconnect();
+      await _flush(tester);
+      await tester.pump(_pingTick * _two);
+      await logout;
+      if (logoutFirst) {
+        await sdk.init(appId: _appId, options: options);
+        sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+        final save = sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+        await _flush(tester);
+        await tester.pump(_pingTick * _two);
+        await save;
+      }
+      gate.complete();
+      await _flush(tester);
+      final read = Chat(appId: _appId, options: options);
+      read.connectionManager.setLoginInfo(fromWebSocket: false,
+          userId: logoutFirst ? _cachedUserId : _userId);
+      final restored = await read.sessionManager.getSessionKey();
+      expect(restored == _nextSessionKey, logoutFirst);
+      expect(keys.values.isEmpty, !logoutFirst);
+    });
+  }
+
+  testWidgets('P3 persistence delayed write races new key', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final gate = h.keys.writeGate = Completer<void>();
+    final write = h.sessions.setSessionKey(_userId);
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await write;
+    h.keys.writeGate = null;
+    final done = chat.disconnect();
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await done;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    gate.complete();
+    await _flush(tester);
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(restored != null, isTrue);
+  });
+
+  testWidgets('P3 persistence delayed delete races new key', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    await h.sessions.setSessionKey(_userId);
+    h.keys.deleteGate = Completer<void>();
+    final done = chat.disconnect();
+    await _flush(tester);
+    await tester.pump(_pingTick * _two);
+    await done;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    h.keys.deleteGate!.complete();
+    await _flush(tester);
+    final next = Chat(appId: _appId, options: SendbirdChatOptions(
+        useCollectionCaching: false, sessionKeyStore: h.keys));
+    next.connectionManager.setLoginInfo(fromWebSocket: false, userId: _cachedUserId);
+    final restored = await next.sessionManager.getSessionKey();
+    expect(restored != null, isTrue);
+  });
+
+  testWidgets('P3 persistence setOptions', (tester) async {
+    final sdk = SendbirdChat.create();
+    final old = _MemoryKeys();
+    final next = _MemoryKeys();
+    await sdk.init(appId: _appId, options: SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: old));
+    sdk.setOptions(SendbirdChatOptions(useCollectionCaching: false, sessionKeyStore: next));
+    sdk.chat.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+    await sdk.chat.sessionManager.setSessionKey(_nextSessionKey);
+    expect(sdk.getOptions().sessionKeyStore, same(next));
+    expect(old.values.isEmpty, isTrue);
+    expect(next.values.isNotEmpty, isTrue);
+  });
+
+  testWidgets('P3 overlap network change and recovery during logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    h.keys.deleteGate = Completer<void>();
+    final logout = chat.disconnect();
+    await _flush(tester);
+    final before = h.fixture.starts;
+    await chat.handleConnectivityResults([ConnectivityResult.wifi]);
+    await _flush(tester);
+    expect(h.fixture.starts, before);
+    expect(chat.chatContext.isLoggingOut, isTrue);
+    expect(await h.fixture.connection.recoverTransport(), TransportRecoveryResult.cancelled);
+    expect(await h.fixture.connection.advanceReconnect(), isFalse);
+    h.keys.deleteGate!.complete();
+    await logout;
+    expect(h.fixture.sockets.last.connected, isFalse);
+  });
+
+  testWidgets('P3 offset delivers once without logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+    chat.eventManager.addChannelHandler(_appId, handler);
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+    chat.channelCache.insert(channelKey: audit.A.room, data: channel);
+    final offset = Completer<int?>();
+    chat.commandManager.messageOffsetTsCompleterMap[audit.A.room] = offset;
+    final message = CommandManager.parseCommandsString(audit.message(_one)).single;
+    final received = chat.commandManager.processCommand(message);
+    await _flush(tester);
+    expect(handler.messages, isEmpty);
+    offset.complete(null);
+    await received;
+    await _flush(tester);
+    expect(handler.messages, hasLength(_one));
+  });
+
+  testWidgets('P3 overlap reconnect during logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final f = h.fixture;
+    final chat = f.chat;
+    h.keys.deleteGate = Completer<void>();
+    final done = chat.disconnect();
+    await _flush(tester);
+    expect(h.keys.deleting, isTrue);
+    final before = f.starts;
+    final accepted = await chat.reconnect(reset: true);
+    await _flush(tester);
+    final started = f.starts > before;
+    final lostBoundary = !chat.chatContext.isLoggingOut;
+    if (started) {
+      await f.sockets.last.login();
+      await _flush(tester);
+    }
+    h.keys.deleteGate!.complete();
+    await done;
+    await _flush(tester);
+    final remaining = chat.currentUser != null;
+    final hasKey = chat.chatContext.sessionKey != null;
+    expect(accepted, isFalse);
+    expect(started, isFalse);
+    expect(lostBoundary, isFalse);
+    expect(remaining, isFalse);
+    expect(hasKey, isFalse);
+    await chat.disconnect();
+    await _flush(tester);
+  });
+
+  testWidgets('P3 same owner transport change', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final f = h.fixture;
+    final chat = f.chat;
+    final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+    chat.eventManager.addChannelHandler(_appId, handler);
+    final owner = chat.chatContext.accountIdentity;
+    final response = Completer<http.Response>();
+    final sent = Completer<void>();
+    chat.apiClient = ApiClient(chatContext:chat.chatContext,sessionManager:h.sessions,
+        client:MockClient((_) {sent.complete();return response.future;}));
+    await f.sockets.last.data(audit.message(_two));
+    await _flush(tester);
+    expect(sent.isCompleted, isTrue);
+    final recovery = f.connection.recoverTransport();
+    await _flush(tester);
+    await f.sockets.last.login();
+    await _flush(tester);
+    expect(await recovery, TransportRecoveryResult.authenticated);
+    expect(identical(owner, chat.chatContext.accountIdentity),isTrue);
+    response.complete(http.Response(jsonEncode(audit.channelJson(audit.A.room)),_u5gHttpOk));
+    await _flush(tester);
+    final cached = chat.channelCache.find<GroupChannel>(channelKey:audit.A.room);
+    expect(handler.messages, hasLength(_one));
+    expect(cached?.lastMessage?.messageId, _two);
+    await chat.disconnect();
+  });
+
+  testWidgets('P3 overlap READ suspension', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room))..dirty = false;
+    chat.channelCache.insert(channelKey: channel.channelUrl, data: channel);
+    final pending = h.packet(CommandString.read, {
+      ...audit.readPayload(_two), audit.A.user: audit.userJson(_userId),
+    });
+    final logout = chat.disconnect();
+    final empty = chat.channelCache.getCachedChannels().isEmpty;
+    await pending;
+    await logout;
+    await _flush(tester);
+    final before = chat.channelCache.getCachedChannels().isNotEmpty;
+    final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+    await _flush(tester);
+    await h.packet(_loginCommand, _replacementLoginPayload);
+    await _flush(tester);
+    expect((await login).userId, _cachedUserId);
+    final stale = chat.channelCache.find<GroupChannel>(channelKey: channel.channelUrl);
+    final returnsOld = stale != null && identical(await GroupChannel.getChannel(channel.channelUrl, chat: chat), channel);
+    expect(empty, isTrue);
+    expect(before, isFalse);
+    expect(returnsOld, isFalse);
+    expect(stale, isNull);
+  });
+
+  for (final throwOnCancel in _hookModes) {
+    testWidgets('P3 overlap upload with queued files callback throws=$throwOnCancel', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final client = _HeldUploadTransport();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext, sessionManager: h.sessions, client: client);
+      chat.chatContext.uploadSizeLimit = _two;
+      final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+      final callbacks = [_none, _none, _none];
+      var progress = _none;
+      for (var i = _none; i < callbacks.length; i++) {
+        final index = i;
+        channel.sendFileMessage(FileMessageCreateParams.withFileBytes(Uint8List(_one)),
+          handler: (_, error) {
+            callbacks[index]++;
+            if (throwOnCancel && index == _none && error is OperationCanceledException) {
+              throw StateError(_cacheSessionStage);
+            }
+          },
+          progressHandler: (_, __) { progress++; });
+      }
+      await _flush(tester);
+      expect(client.started.isCompleted, isTrue);
+      expect(chat.apiClient.httpClient.uploadingMultipartRequests.length, _one);
+      await chat.disconnect();
+      await _flush(tester);
+      client.resume.complete();
+      await _flush(tester);
+      expect(callbacks, everyElement(_one));
+      expect(h.keys.deleting, isTrue);
+      expect(h.keys.values.isEmpty, isTrue);
+      expect(chat.chatContext.isLoggingOut, isFalse);
+      expect(client.moved, isFalse);
+      expect(progress, _none);
+    });
+  }
+
+  for (final reset in _hookModes) {
+    testWidgets('P3 offset wait is cancelled at logout reset=$reset', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      final handler = audit.Handler(audit.Trace(_appId, _userId, FakeAsync()));
+      chat.eventManager.addChannelHandler(_appId, handler);
+      final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+      chat.channelCache.insert(channelKey: audit.A.room, data: channel);
+      final started = Completer<void>();
+      final response = Completer<http.Response>();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: h.sessions, client: MockClient((request) async {
+        started.complete();
+        return response.future;
+      }));
+      final operation = expectLater(reset ? channel.resetMyHistory() : channel.hide(),
+          throwsA(isA<ConnectionCanceledException>()));
+      await started.future;
+      final offset = chat.commandManager.messageOffsetTsCompleterMap[audit.A.room]!;
+      var done = false;
+      final message = CommandManager.parseCommandsString(audit.message(_one)).single;
+      final received = chat.commandManager.processCommand(message).then((_) => done = true);
+      await _flush(tester);
+      expect(done, isFalse);
+      await chat.disconnect();
+      await operation;
+      await _flush(tester);
+      response.complete(http.Response(endPage, _u5gHttpOk));
+      expect(offset.isCompleted, isTrue);
+      expect(done, isTrue);
+      await received;
+      expect(handler.messages, isEmpty);
+      expect(chat.channelCache.getCachedChannels(), isEmpty);
+    });
+  }
+
+  testWidgets('P3 boundary cancels file and list without a network reply', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final response = Completer<http.Response>();
+    final started = Completer<void>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: h.sessions, client: MockClient((request) async {
+      started.complete();
+      return response.future;
+    }));
+    final upload = _PendingUpload();
+    chat.apiClient.httpClient.uploadingMultipartRequests[_ackRequestId] = upload;
+    Object? failure;
+    final pending = GroupChannelListQuery(chat: chat).next()
+        .then<void>((_) {}, onError: (Object error) { failure = error; });
+    await started.future;
+    await chat.disconnect();
+    await _flush(tester);
+    final cancelled = failure is ConnectionCanceledException;
+    response.complete(http.Response(jsonEncode({
+      replyPage: [audit.channelJson(audit.A.room)],
+      replyNext: endPage, replyTimestamp: _one,
+    }), _u5gHttpOk));
+    await _flush(tester);
+    await pending;
+    expect([cancelled, upload.cancelled], [true, true]);
+    expect(chat.channelCache.getCachedChannels(), isEmpty);
+  });
+
+  testWidgets('P3 boundary drops a pending DB cache read after logout', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final database = _HeldChannelDb(chat);
+    chat.dbManager = database;
+    final channel = GroupChannel.fromJsonWithChat(chat, audit.channelJson(audit.A.room));
+    final pending = GroupChannel.getChannelFromCache(audit.A.room, chat: chat);
+    await chat.disconnect();
+    database.result.complete(channel);
+    expect(await pending == null, isTrue);
+    expect(chat.channelCache.getCachedChannels(), isEmpty);
+  });
+
+  testWidgets('P3 boundary feed cancellation skips cached login recovery', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    final storage = _RecoveryDB(chat, _cacheSessionStage);
+    chat.dbManager = _RecoveryManager(chat, storage);
+    chat.chatContext.currentUser = null;
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    chat.apiClient = ApiClient(chatContext: chat.chatContext,
+        sessionManager: h.sessions, client: MockClient((request) async {
+      started.complete();
+      return response.future;
+    }));
+    Object? failure;
+    final pending = chat.authenticateFeed(_userId, accessToken: _firstAccessToken)
+        .then<void>((_) {}, onError: (Object e) { failure = e; });
+    await started.future;
+    await chat.disconnect();
+    response.complete(http.Response(endPage, _u5gHttpOk));
+    await _flush(tester);
+    await pending;
+    expect(storage.loginReads, _none);
+    expect(failure, isA<ConnectionCanceledException>());
+    expect(chat.currentUser == null, isTrue);
+  });
+
+  for (final duringCleanup in _hookModes) {
+    testWidgets('P3 logout boundary list started during cleanup=$duringCleanup', (tester) async {
+      final h = _Nf5Harness(tester);
+      final chat = h.fixture.chat;
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final response = Completer<http.Response>();
+      final started = Completer<void>();
+      h.keys.deleteGate = Completer<void>();
+      chat.apiClient = ApiClient(chatContext: chat.chatContext,
+          sessionManager: h.sessions, client: MockClient((request) async {
+        started.complete();
+        return response.future;
+      }));
+      Future<void> request() => expectLater(GroupChannelListQuery(chat: chat).next(),
+          throwsA(isA<ConnectionCanceledException>()));
+      final pending = duringCleanup ? null : request();
+      if (pending != null) await started.future;
+      final logout = chat.disconnect();
+      await _flush(tester);
+      expect(h.keys.deleting, isTrue);
+      final cancelled = pending ?? request();
+      response.complete(http.Response(jsonEncode({
+        replyPage: [audit.channelJson(audit.A.room)],
+        replyNext: endPage, replyTimestamp: _one,
+      }), _u5gHttpOk));
+      await _flush(tester);
+      h.keys.deleteGate!.complete();
+      await logout;
+      await cancelled;
+      final login = chat.connect(_cachedUserId, accessToken: _nextAccessToken);
+      await _flush(tester);
+      await h.packet(_loginCommand, _replacementLoginPayload);
+      await _flush(tester);
+      expect((await login).userId, _cachedUserId);
+      expect(await GroupChannel.getChannelFromCache(audit.A.room, chat: chat), isNull);
+    });
+  }
+
+  testWidgets('P3 logout boundary invalidates HTTP and ACK before socket close', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    final chat = h.fixture.chat;
+    final socket = h.fixture.sockets.last;
+    socket.closeBarrier = Completer<bool>();
+    final account = chat.chatContext.accountIdentity;
+    Object? failure;
+    final command = Command(cmd: CommandString.read, requestId: _ackRequestId);
+    final pending = chat.commandManager.sendCommand(command)
+        .then<void>((_) {}, onError: (Object e) { failure = e; });
+    expect(socket.writes, isNotEmpty);
+    final logout = chat.disconnect();
+    final invalidated = !identical(account, chat.chatContext.accountIdentity);
+    await _flush(tester);
+    socket.closeBarrier!.complete(true);
+    await logout;
+    expect(invalidated, isTrue);
+    expect(failure, isA<ConnectionCanceledException>());
+    await pending;
+  });
+
+  const versionPath = '$_nf5PrefsKey.version';
+  const deleteBudget = Duration(seconds: 2);
+  for (final delayed in _hookModes) {
+    testWidgets('P3 logout boundary cold start delayed delete=$delayed', (tester) async {
+      final h = _Nf5Harness(tester);
+      await h.sessions.setSessionKey(_nextSessionKey);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey(versionPath), isTrue);
+      final restarted = Chat(appId: _appId, options: SendbirdChatOptions(
+          useCollectionCaching: false, sessionKeyStore: h.keys));
+      expect(restarted.chatContext.currentUserId, isNull);
+      if (delayed) h.keys.deleteGate = Completer<void>();
+      var done = false;
+      final logout = restarted.disconnect().then((_) => done = true);
+      await _flush(tester);
+      await tester.pump(deleteBudget);
+      expect(done, isTrue);
+      await logout;
+      expect(prefs.containsKey(versionPath), isFalse);
+      expect(h.keys.values.isEmpty, !delayed);
+      restarted.connectionManager.setLoginInfo(fromWebSocket: false, userId: _userId);
+      expect(await restarted.sessionManager.getSessionKey(), isNull);
+      h.keys.deleteGate?.complete();
+    });
+  }
+
+  testWidgets('P3 log safety storage read failure', (tester) async {
+    final h = _Nf5Harness(tester);
+    final chat = h.fixture.chat;
+    chat.setLogLevel(LogLevel.error);
+    addTearDown(() => chat.setLogLevel(LogLevel.none));
+    await h.sessions.setSessionKey(_nextSessionKey);
+    chat.chatContext.sessionKey = null;
+    h.keys.failRead = true;
+    var exposed = false;
+    await runZoned(() async {
+      expect(await h.sessions.getSessionKey(), isNull);
+    }, zoneSpecification: ZoneSpecification(print: (_, __, ___, line) {
+      exposed |= line.contains(_nextSessionKey) || line.contains(_cacheSessionStage);
+    }));
+    expect(h.keys.reads, _one);
+    expect(exposed, isFalse);
+  });
+
+  testWidgets('P3 saving a session leaves no preferences copy', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+    expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+  });
+
+  const prefixLength = 16;
+  const sameAccount = 'same account';
+  const legacyFixtures = {
+    sameAccount: MapEntry(_userId, 'GXy6ivsRDUXNVsm38D7IMC3Q2xS1k0zjItVQLgaXY2E='),
+    'shared prefix': MapEntry('network-path-other', 'GXy6ivsRDUXNVsm38CTPPTqt2hW0kk3iI9RRLweWYmA='),
+    'different account': MapEntry('different-fixture-user', 'ervCcD6eLpblSswX7xW+XfHl/v8BUjO+7qU9OeR80QY='),
+  };
+  Future<SharedPreferences> withLegacyKey([String scenario = sameAccount]) async {
+    final prefs = await SharedPreferences.getInstance();
+    final fixture = legacyFixtures[scenario]!;
+    final prefix = base64.encode(utf8.encode(fixture.key)).substring(_none, prefixLength);
+    await prefs.setString(_nf5PrefsUser, prefix);
+    await prefs.setString(_nf5PrefsKey, fixture.value);
+    return prefs;
+  }
+
+  for (final scenario in legacyFixtures.keys) {
+    testWidgets('P3 discard legacy key before cached login: $scenario',
+        (tester) async {
+      final h = _Nf5Harness(tester);
+      final fixture = h.fixture;
+      final storage = _RecoveryDB(fixture.chat, _cacheSessionStage);
+      fixture.chat.dbManager = _RecoveryManager(fixture.chat, storage);
+      final prefs = await withLegacyKey(scenario);
+      fixture.chat.chatContext
+        ..sessionKey = null
+        ..accessToken = _firstAccessToken;
+      fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+      final pending = fixture.chat.connect(_userId, accessToken: _firstAccessToken);
+      await _flush(tester);
+      fixture.sockets.last.failConnect(WebSocketFailedException());
+      await _flush(tester);
+      expect(await pending, same(storage.user));
+      expect(fixture.chat.chatContext.sessionKey == null, isTrue);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      expect(h.keys.values, isEmpty);
+      expect(h.keys.reads, _none);
+      expect(fixture.starts, _two);
+      expect(fixture.sockets.last.loginAccessToken == _firstAccessToken, isTrue);
+      expect(fixture.sockets.last.loginSessionKey, isNull);
+      await fixture.sockets.last.login();
+      await _flush(tester);
+      expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+    });
+  }
+
+  for (final failDelete in _hookModes) {
+    testWidgets('P3 logout invalidates stored sessions deleteFailure=$failDelete',
+        (tester) async {
+      final h = _Nf5Harness(tester);
+      final prefs = await withLegacyKey();
+      await h.sessions.setSessionKey(_nextSessionKey);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      await withLegacyKey();
+      h.keys.failDelete = failDelete;
+      await h.fixture.chat.disconnect();
+      await _flush(tester);
+      expect(prefs.containsKey(_nf5PrefsKey), isFalse);
+      expect(prefs.containsKey(_nf5PrefsUser), isFalse);
+      expect(h.keys.values.isNotEmpty, failDelete);
+      h.fixture.chat.chatContext.currentUserId = _userId;
+      final restarted = SessionManager(chat: h.fixture.chat);
+      expect(await restarted.getSessionKey(), isNull);
+      expect(h.keys.reads, _none);
+    });
+  }
+
+  testWidgets('P3 default secure store rejects a key from a previous installation',
+      (tester) async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final sessions = SessionManager(chat: fixture.chat);
+    await sessions.setSessionKey(_nextSessionKey);
+    fixture.chat.chatContext.sessionKey = null;
+    expect(await sessions.getSessionKey(cache: false), _nextSessionKey);
+    SharedPreferences.setMockInitialValues({});
+    expect(await sessions.getSessionKey(), isNull);
+  });
+
+  testWidgets('P3 cold restore reads once and warm reconnect uses memory', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.login(tester);
+    expect(h.keys.reads, _none);
+    h.fixture.chat.chatContext.sessionKey = null;
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+    expect(h.keys.reads, _one);
+    h.fixture.chat.chatContext
+      ..sessionKey = null
+      ..currentUserId = _cachedUserId;
+    expect(await h.sessions.getSessionKey(), isNull);
+  });
+
+  testWidgets('P3 cache login retries with token when secure read fails', (tester) async {
+    final h = _Nf5Harness(tester);
+    final fixture = h.fixture;
+    final storage = _RecoveryDB(fixture.chat, _cacheSessionStage);
+    fixture.chat.dbManager = _RecoveryManager(fixture.chat, storage);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    fixture.chat.chatContext
+      ..sessionKey = null
+      ..accessToken = _firstAccessToken;
+    h.keys.failRead = true;
+    fixture.connection.changeState(DisconnectedState(chat: fixture.chat));
+    final pending = fixture.chat.connect(_userId, accessToken: _firstAccessToken);
+    await _flush(tester);
+    fixture.sockets.last.failConnect(WebSocketFailedException());
+    await _flush(tester);
+    expect(await pending, same(storage.user));
+    expect(fixture.starts, _two);
+    expect(fixture.sockets.last.loginAccessToken, _firstAccessToken);
+    expect(fixture.sockets.last.loginSessionKey, isNull);
+    expect(h.keys.reads, _one);
+    await fixture.sockets.last.login();
+    await _flush(tester);
+    expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
+  });
+
+  testWidgets('P3 temporary delivery without a user preserves the stored login', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    h.fixture.chat.chatContext.currentUserId = null;
+    await h.sessions.setSessionKey(_nf2StaleKey);
+    await h.sessions.setSessionKey(null);
+    h.fixture.chat.chatContext.currentUserId = _userId;
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+  });
+
+  testWidgets('P3 logout waits behind a pending key write', (tester) async {
+    final h = _Nf5Harness(tester);
+    h.keys.writeGate = Completer<void>();
+    final write = h.sessions.setSessionKey(_nextSessionKey);
+    await _flush(tester);
+    final logout = h.fixture.chat.disconnect();
+    await _flush(tester);
+    h.keys.writeGate!.complete();
+    await write;
+    await logout;
+    await _flush(tester);
+    expect(h.keys.values, isEmpty);
+  });
+
   _registerU5Tests();
   _registerU5gTests();
   _registerNf5Matrix();
@@ -160,7 +898,7 @@ void _registerNf5Tests() {
       await h.login(tester);
       await h.sessions.setSessionKey(_userId);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString(_nf5PrefsKey), isNotNull);
+      expect(h.keys.values.containsKey(_nf5PrefsKey), isTrue);
       await h.packet(_nf4SessionCommand, {_nf4ReasonField: SendbirdError.accessTokenRevoked});
       if (replaceKey) await h.sessions.setSessionKey(_nextSessionKey);
       await _flush(tester);
@@ -168,6 +906,7 @@ void _registerNf5Tests() {
         h.fixture.chat.chatContext.sessionKey = null;
         expect(await h.sessions.getSessionKey(), _nextSessionKey);
       } else {
+        expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
         expect(prefs.getString(_nf5PrefsKey), isNull);
         expect(prefs.getString(_nf5PrefsUser), isNull);
         expect(await h.sessions.getSessionKey(), isNull);
@@ -440,6 +1179,7 @@ void _registerNf5Matrix() {
         }
         final prefs = await SharedPreferences.getInstance();
         if (context.sessionKey == null) {
+          expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
           expect(prefs.getString(_nf5PrefsKey), isNull);
         } else {
           final memory = context.sessionKey;
@@ -1222,8 +1962,8 @@ class _Nf6SessionContinuation extends SessionManager {
   Completer<void>? gate;
   bool entered = false;
   @override
-  Future<void> setSessionKey(String? key) async {
-    await super.setSessionKey(key);
+  Future<void> setSessionKey(String? key, {bool logout = false}) async {
+    await super.setSessionKey(key, logout: logout);
     if (gate != null && key == _nf2StaleKey && !entered) {
       entered = true;
       await gate!.future;
@@ -1342,6 +2082,7 @@ void _registerNf6Continuations() {
           chat.chatContext.sessionKey = null;
           expect(await chat.sessionManager.getSessionKey(), key);
         } else {
+          expect(h.keys.values.containsKey(_nf5PrefsKey), isFalse);
           expect((await SharedPreferences.getInstance()).getString(_nf5PrefsKey), isNull);
         }
       });

@@ -8,7 +8,7 @@ extension BaseChannelMetaData on BaseChannel {
   Future<Map<String, String>> createMetaData(
     Map<String, String> metaData,
   ) async {
-    sbLog.i(StackTrace.current, 'metaData: $metaData');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaData.isEmpty) {
@@ -39,7 +39,7 @@ extension BaseChannelMetaData on BaseChannel {
 
   /// Gets meta data.
   Future<Map<String, String>> getMetaData(List<String> keys) async {
-    sbLog.i(StackTrace.current, 'keys: $keys');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (keys.isEmpty) {
@@ -97,7 +97,7 @@ extension BaseChannelMetaData on BaseChannel {
   /// Updates meta data.
   Future<Map<String, String>> updateMetaData(
       Map<String, String> metaData) async {
-    sbLog.i(StackTrace.current, 'metaData: $metaData');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (metaData.isEmpty) {
@@ -128,7 +128,7 @@ extension BaseChannelMetaData on BaseChannel {
 
   /// Deletes a meta data.
   Future<void> deleteMetaData(String key) async {
-    sbLog.i(StackTrace.current, 'key: $key');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (key.isEmpty) {

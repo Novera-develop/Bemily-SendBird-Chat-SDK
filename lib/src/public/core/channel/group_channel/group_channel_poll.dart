@@ -44,7 +44,7 @@ extension GroupChannelPoll on GroupChannel {
     required int pollId,
     required String optionText,
   }) async {
-    sbLog.i(StackTrace.current, 'pollId: $pollId, optionText: $optionText');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     return await chat.apiClient.send(
@@ -64,8 +64,7 @@ extension GroupChannelPoll on GroupChannel {
     required int pollOptionId,
     required String optionText,
   }) async {
-    sbLog.i(StackTrace.current,
-        'pollId: $pollId, pollOptionId: $pollOptionId, optionText: $optionText');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     return await chat.apiClient.send(
@@ -143,7 +142,7 @@ extension GroupChannelPoll on GroupChannel {
   /// The [token] to be the reference point for the changelogs to retrieve.
   /// If the token is null, the result will be passed from the beginning.
   Future<PollChangeLogs> getPollChangeLogsSinceToken(String? token) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     return await chat.apiClient.send<PollChangeLogs>(

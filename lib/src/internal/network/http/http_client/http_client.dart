@@ -13,7 +13,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager
 import 'package:sendbird_chat_sdk/src/internal/main/extensions/extensions.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/multipart_request.dart';
 import 'package:sendbird_chat_sdk/src/public/core/channel/base_channel/base_channel.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
@@ -49,6 +49,7 @@ class HttpClient {
   final StatManager? _statManager;
 
   late http.Client _client;
+  final http.Client? _injectedClient;
 
   HttpClient({
     required ChatContext chatContext,
@@ -57,6 +58,7 @@ class HttpClient {
     http.Client? client,
   })  : _chatContext = chatContext,
         _sessionManager = sessionManager,
+        _injectedClient = client,
         _statManager = statManager {
     if (client != null) {
       _client = client;
@@ -104,7 +106,8 @@ class HttpClient {
   }
 
   Future<http.Response> _sendMultipartRequest(MultipartRequest request) async {
-    return await http.Response.fromStream(await _client.send(request));
+    final response = await (_injectedClient?.send(request) ?? request.send());
+    return http.Response.fromStream(response);
   }
 
   Future<http.Response> _send(
@@ -174,6 +177,7 @@ class HttpClient {
     Map<String, String>? headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers ?? {});
 
@@ -181,11 +185,11 @@ class HttpClient {
       endpoint: uri.toString(),
     );
 
-    sbLog.d(StackTrace.current,
-        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}');
+    sbLog.d(StackTrace.current);
 
     http.Response res = await _send(HttpMethod.get, uri, headers: allHeaders);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.get, uri, headers: allHeaders);
     }
@@ -212,6 +216,7 @@ class HttpClient {
     bool? isAuthenticateFeed,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders(isAuthenticateFeed: isAuthenticateFeed);
     allHeaders.addAll(headers);
 
@@ -219,12 +224,12 @@ class HttpClient {
       endpoint: uri.toString(),
     );
 
-    sbLog.d(StackTrace.current,
-        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+    sbLog.d(StackTrace.current);
 
     http.Response res =
         await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.post, uri, headers: allHeaders, body: body);
     }
@@ -249,6 +254,7 @@ class HttpClient {
     Map<String, String> headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -256,12 +262,12 @@ class HttpClient {
       endpoint: uri.toString(),
     );
 
-    sbLog.d(StackTrace.current,
-        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+    sbLog.d(StackTrace.current);
 
     http.Response res =
         await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res = await _send(HttpMethod.put, uri, headers: allHeaders, body: body);
     }
@@ -286,6 +292,7 @@ class HttpClient {
     Map<String, String> headers,
     bool allowSessionKeyRefresh,
   ) async {
+    final account = _chatContext.accountIdentity;
     final allHeaders = _commonHeaders();
     allHeaders.addAll(headers);
 
@@ -293,12 +300,12 @@ class HttpClient {
       endpoint: uri.toString(),
     );
 
-    sbLog.d(StackTrace.current,
-        () => '\n-[url] $uri\n-[headers] ${jsonEncoder.convert(allHeaders)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+    sbLog.d(StackTrace.current);
 
     http.Response res =
         await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
-    if (await _checkSessionKeyExpired(res, allowSessionKeyRefresh)) {
+    if (await _checkSessionKeyExpired(res, account, allowSessionKeyRefresh)) {
+      _chatContext.checkAccount(account);
       allHeaders.addAll(_commonHeaders()); // Apply updated sessionKey
       res =
           await _send(HttpMethod.delete, uri, headers: allHeaders, body: body);
@@ -373,6 +380,7 @@ class HttpClient {
     Map<String, String>? headers,
     ProgressHandler? progressHandler,
   }) async {
+    final account = _chatContext.accountIdentity;
     final request = _createMultipartRequest(
       method: method,
       uri: uri,
@@ -381,8 +389,7 @@ class HttpClient {
       progressHandler: progressHandler,
     );
 
-    sbLog.d(StackTrace.current,
-        () => '\n-[url] $uri\n-[method] $method\n-[headers] ${jsonEncoder.convert(request.headers)}\n-[queryParams] ${jsonEncoder.convert(queryParams)}\n-[body] ${jsonEncoder.convert(body)}');
+    sbLog.d(StackTrace.current);
 
     String? reqId = body?['request_id'];
     http.Response res;
@@ -392,9 +399,11 @@ class HttpClient {
       }
       res = await _sendMultipartRequest(request);
     } catch (e) {
-      if (e is http.ClientException) {
+      if (e is http.ClientException && !request.cancelled) {
         await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
+        _chatContext.checkAccount(account);
+        if (request.cancelled) throw OperationCanceledException();
         final retryRequest = _createMultipartRequest(
           method: method,
           uri: uri,
@@ -409,15 +418,18 @@ class HttpClient {
         }
         res = await _sendMultipartRequest(retryRequest);
 
+        _chatContext.checkAccount(account);
         uploadingMultipartRequests.remove(reqId);
         return _response(res);
       }
       rethrow;
     }
 
-    if (await _checkSessionKeyExpired(res)) {
+    if (await _checkSessionKeyExpired(res, account)) {
       await Future.delayed(const Duration(milliseconds: 1000)); // Check
 
+      _chatContext.checkAccount(account);
+      if (request.cancelled) throw OperationCanceledException();
       final secondRequest = _createMultipartRequest(
         method: method,
         uri: uri,
@@ -432,6 +444,7 @@ class HttpClient {
       res = await _sendMultipartRequest(secondRequest);
     }
 
+    _chatContext.checkAccount(account);
     uploadingMultipartRequests.remove(reqId);
     return _response(res);
   }
@@ -447,7 +460,9 @@ class HttpClient {
   }
 
   void cancelAllUploadingMultipartRequest() {
-    uploadingMultipartRequests.values.map((req) => req.cancel());
+    for (final request in uploadingMultipartRequests.values) {
+      request.cancel();
+    }
     uploadingMultipartRequests.clear();
   }
 
@@ -488,12 +503,10 @@ class HttpClient {
     http.Response response,
     dynamic body,
   ) {
-    final message =
-        body is Map ? body['message'] as String? : response.body.toString();
     final code = body is Map ? body['code'] as int? : null;
     return RateLimitExceededException(
-      message: message,
       code: code,
+      message: safeErrorMessage(body is Map ? body['message'] : body),
       httpStatusCode: response.statusCode,
       retryAfter: parseRateLimitRetryAfter(response.headers),
     );
@@ -501,30 +514,29 @@ class HttpClient {
 
   Future<dynamic> _response(http.Response response) async {
     dynamic body;
+    String? text;
 
     try {
-      body = jsonDecode(response.body.toString());
+      text = response.body;
+      body = jsonDecode(text);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       if (response.statusCode == _httpStatusTooManyRequests) {
         // 본문이 JSON 이 아니어도 429 는 typed 예외로 전달한다.
-        throw _rateLimitException(response, null);
+        throw _rateLimitException(response, text);
       }
       throw MalformedDataException();
     }
 
     final hasErrorCode =
         response.statusCode >= 400 && response.statusCode < 500;
+    final message = hasErrorCode && body is Map
+        ? safeErrorMessage(body['message']) : null;
     final logFunc = hasErrorCode ? sbLog.e : sbLog.d;
-    logFunc(StackTrace.current, () {
-      final headersString = jsonEncoder.convert(response.headers);
-      final bodyString = '${response.statusCode} ${jsonEncoder.convert(body)}';
-      return '\n-[url] ${response.request!.url}\n-[response_headers] $headersString\n-[response] $bodyString';
-    });
+    logFunc(StackTrace.current);
 
-    if (response.statusCode >= 400 && response.statusCode < 500) {
-      final err =
-          SendbirdException(message: body['message'], code: body['code']);
+    if (hasErrorCode && body is Map) {
+      final err = SendbirdException(code: body['code'], message: message);
       errorStreamController?.sink.add(err);
     }
 
@@ -532,11 +544,10 @@ class HttpClient {
       case 200:
         return body;
       case 400:
-        throw BadRequestException(message: body['message'], code: body['code']);
+        throw BadRequestException(code: body['code'], message: message);
       case 401:
       case 403:
-        throw UnauthorizedException(
-            message: body['message'], code: body['code']);
+        throw UnauthorizedException(code: body['code'], message: message);
       case _httpStatusTooManyRequests:
         throw _rateLimitException(response, body);
       case 500:
@@ -568,20 +579,21 @@ class HttpClient {
     );
   }
 
-  Future<bool> _checkSessionKeyExpired(http.Response response,
+  Future<bool> _checkSessionKeyExpired(http.Response response, Object account,
       [bool allowSessionKeyRefresh = true]) async {
+    _chatContext.checkAccount(account);
     dynamic body;
 
     try {
       body = jsonDecode(response.body.toString());
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       return false; // throw MalformedDataException();
     }
 
-    if (response.statusCode >= 400 && response.statusCode < 500) {
+    if (body is Map && response.statusCode >= 400 && response.statusCode < 500) {
       final err =
-          SendbirdException(message: body['message'], code: body['code']);
+          SendbirdException(code: body['code'], message: safeErrorMessage(body['message']));
       errorStreamController?.sink.add(err);
 
       if (allowSessionKeyRefresh &&
@@ -596,7 +608,7 @@ class HttpClient {
           }
           return true;
         } catch (e) {
-          sbLog.e(StackTrace.current, 'e: $e');
+          sbLog.e(StackTrace.current);
           rethrow;
         }
       }

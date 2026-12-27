@@ -5,7 +5,6 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/collection_manager/collection_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/application_settings.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/application_settings_get_request.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -71,13 +70,7 @@ class MessageRetentionManager {
 
         _latestPaginationCountMap[appId] =
             (_latestPaginationCountMap[appId] ?? 0) + 1;
-        sbLog.d(
-            StackTrace.current,
-            () => '\n[paginationCount] ${_latestPaginationCountMap[appId]}'
-            '\n[settings] ${jsonEncoder.convert(settings.configs)}'
-            '\n[hasMore] ${settings.hasMore}'
-            '\n[token]: ${settings.next}'
-            '\n[ts]: ${settings.ts}');
+        sbLog.d(StackTrace.current);
 
         final messagePurgeOffset = settings.configs['message_purge_offset'];
         if (messagePurgeOffset != null) {
@@ -112,7 +105,7 @@ class MessageRetentionManager {
         setConfigTs(chat.chatContext.appId, settings.ts!);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, e.toString());
+      sbLog.e(StackTrace.current);
     }
 
     sbLog.i(StackTrace.current, () => 'Ended');
@@ -170,7 +163,7 @@ class MessageRetentionManager {
     String? token,
     int? limit,
   }) async {
-    sbLog.i(StackTrace.current, () => 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final settings = await chat.apiClient
         .send<ApplicationSettings>(ApplicationSettingsGetRequest(

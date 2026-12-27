@@ -18,7 +18,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/read_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/typing_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/channel_event.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -73,7 +73,7 @@ class CommandManager {
       try {
         observer(requestId, SendStage.afterWrite);
       } catch (error, stack) {
-        sbLog.e(stack, error.toString());
+        sbLog.e(stack);
       }
     }
   }
@@ -101,7 +101,7 @@ class CommandManager {
         commandList.add(command);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
     }
     return commandList;
   }
@@ -112,8 +112,9 @@ class CommandManager {
       await _chat.commandManager.sendCommand(Command.buildLOGIUpdateSessionKey(
           hasCallback, _chat.chatContext.accessToken));
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
-      throw WebSocketFailedException(message: e.toString(),
+      sbLog.e(StackTrace.current);
+      throw WebSocketFailedException(
+          message: safeErrorMessage(e),
           sendStage: e is SendbirdException ? e.sendStage : null);
     }
   }
@@ -121,6 +122,9 @@ class CommandManager {
   void cleanUp() {
     cancelAckTimers();
     _readMap.clear();
+    for (final offset in messageOffsetTsCompleterMap.values) {
+      if (!offset.isCompleted) offset.complete(null);
+    }
     messageOffsetTsCompleterMap.clear();
     _dedupIdMap.clear();
   }
@@ -188,8 +192,7 @@ class CommandManager {
           !_chat.connectionManager.webSocketClient.isConnected()) {
         throw ConnectionRequiredException();
       }
-      sbLog.d(StackTrace.current,
-          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${cmd.payload}');
+      sbLog.d(StackTrace.current);
       final encoded = cmd.encode();
       final observers = List<DispatchObserver>.of(_dispatchObservers.values);
       void write() {
@@ -256,7 +259,7 @@ class CommandManager {
       _deadWsTimerMap.remove(cmd.requestId)?.cancel();
       _completerMap.remove(cmd.requestId);
       final exception = error is SendbirdException
-          ? error : SendbirdException(message: error.toString());
+          ? error : SendbirdException(message: safeErrorMessage(error));
       if (stage == SendStage.beforeWrite) {
         exception.sendStage = stage;
       } else {
@@ -268,8 +271,7 @@ class CommandManager {
 
   Future<void> processCommand(Command cmd) async {
     if (cmd.payload['cmd'] == null || cmd.payload['cmd'] != 'PONG') {
-      sbLog.d(StackTrace.current,
-          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${jsonEncoder.convert(cmd.payload)}');
+      sbLog.d(StackTrace.current);
     }
 
     processUnreadMessageCountPayload(cmd.payload['unread_cnt']);
@@ -304,7 +306,7 @@ class CommandManager {
         }
         completer?.completeError(SendbirdException(
           code: cmd.errorCode,
-          message: cmd.errorMessage,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite,
         ));
         if (cmd.isLogin) await _processError(cmd);
@@ -350,7 +352,7 @@ class CommandManager {
       await _processPollUpdated(cmd);
     } else {
       if (cmd.cmd != 'PONG') {
-        sbLog.i(StackTrace.current, () => 'Pass command: ${cmd.cmd}');
+        sbLog.i(StackTrace.current);
       }
     }
   }
@@ -527,8 +529,6 @@ class CommandManager {
   Future<void> _processBusy(Command cmd) async {
     int? retryAfter;
     int? reasonCode;
-    String? message;
-
     if (cmd.payload['retry_after'] != null &&
         cmd.payload['retry_after'] is int &&
         cmd.payload['retry_after'] >= 0) {
@@ -545,9 +545,7 @@ class CommandManager {
         reasonCode = cmd.payload['reason_code'] as int;
       }
 
-      if (cmd.payload['message'] != null && cmd.payload['message'] is String) {
-        message = cmd.payload['message'] as String;
-      }
+      final message = safeErrorMessage(cmd.payload['message']);
 
       final e = ServerOverloadedException(
         message: message,
@@ -612,22 +610,13 @@ class CommandManager {
           _chat.channelCache.find<OpenChannel>(channelKey: openChannelUrl);
       if (openChannel != null) {
         await openChannel.enter().then((value) {
-          sbLog.i(
-            StackTrace.current,
-            () => 'openChannel enter() => OK (name: ${openChannel.name})',
-          );
+          sbLog.i(StackTrace.current);
         }).catchError((e) {
-          sbLog.e(
-            StackTrace.current,
-            'openChannel enter() => Failed (e: $e, name: ${openChannel.name})',
-          );
+          sbLog.e(StackTrace.current);
 
           _chat.channelCache.delete(channelKey: openChannelUrl);
           _chat.chatContext.enteredOpenChannelUrls.remove(openChannelUrl);
-          sbLog.i(
-            StackTrace.current,
-            () => '[remove()] enteredOpenChannels: ${_chat.chatContext.enteredOpenChannelUrls.length}',
-          );
+          sbLog.i(StackTrace.current);
         });
       }
     }
@@ -667,7 +656,16 @@ class CommandManager {
     }
   }
 
+  Future<T> _resolveChannel<T>(Future<T> lookup) async {
+    final context = _chat.chatContext;
+    final account = context.accountIdentity;
+    final channel = await lookup;
+    context.checkAccount(account);
+    return channel;
+  }
+
   Future<void> _processNewMessage(Command cmd) async {
+    final account = _chat.chatContext.accountIdentity;
     final event = MessageEvent.fromJson(cmd.payload);
     event.sender?.set(_chat);
     event.mentionedUsers?.forEach((element) {
@@ -691,11 +689,11 @@ class CommandManager {
         }
       }
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         message.channelType,
         message.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -703,6 +701,7 @@ class CommandManager {
             (await messageOffsetTsCompleterMap[groupChannel.channelUrl]
                     ?.future) ??
                 groupChannel.messageOffsetTimestamp;
+        _chat.chatContext.checkAccount(account);
 
         if (messageOffsetTs != null) {
           if (message.createdAt < messageOffsetTs) {
@@ -754,7 +753,7 @@ class CommandManager {
               message.channelUrl,
               messageId,
             )).catchError((e) {
-              sbLog.w(StackTrace.current, () => 'MACK send failed (ignored): $e');
+              sbLog.w(StackTrace.current);
               return null;
             });
           }
@@ -776,7 +775,7 @@ class CommandManager {
         _chat.eventManager.notifyChannelChanged(channel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -797,11 +796,11 @@ class CommandManager {
       final currentUser = _chat.chatContext.currentUser;
       if (currentUser == null) return;
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         message.channelType,
         message.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (channel is OpenChannel) {
         _chat.eventManager.notifyMessageUpdate(channel, message);
@@ -853,7 +852,7 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -865,14 +864,14 @@ class CommandManager {
     });
 
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
       _chat.eventManager.notifyMessageDeleted(channel, event.messageId);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -921,11 +920,11 @@ class CommandManager {
       final readStatus = ReadStatus.fromJson(cmd.payload);
       readStatus.saveToCache(_chat);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         readStatus.channelType,
         readStatus.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -980,7 +979,7 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -999,12 +998,12 @@ class CommandManager {
 
       if (shouldCallDelivery) {
         final GroupChannel groupChannel =
-            await GroupChannel.getChannel(deliveryStatus.channelUrl,
-                chat: _chat);
+            await _resolveChannel(GroupChannel.getChannel(deliveryStatus.channelUrl,
+                chat: _chat));
         _chat.eventManager.notifyDeliveryStatusUpdated(groupChannel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1015,18 +1014,18 @@ class CommandManager {
         element.set(_chat);
       }
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
         _chat.eventManager.notifyThreadInfoUpdated(groupChannel, event);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1034,15 +1033,15 @@ class CommandManager {
     try {
       final event = ReactionEvent.fromJson(cmd.payload);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       _chat.eventManager.notifyReactionUpdated(channel, event);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1062,8 +1061,7 @@ class CommandManager {
   }
 
   Future<void> _processError(Command cmd) async {
-    sbLog.e(StackTrace.current,
-        'cmd: ${cmd.cmd}, errorMessage: ${cmd.errorMessage ?? ''}');
+    sbLog.e(StackTrace.current);
 
     if (cmd.errorCode == SendbirdError.sessionKeyExpired) {
       final connection = _chat.connectionManager;
@@ -1079,7 +1077,8 @@ class CommandManager {
         cmd.errorCode == SendbirdError.tokenExpired ||
         cmd.errorCode == SendbirdError.authUnknownError) {
       _chat.connectionManager.retryAfterTransientError(SendbirdException(
-          code: cmd.errorCode, message: cmd.errorMessage,
+          code: cmd.errorCode,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite));
       return;
     }
@@ -1089,7 +1088,8 @@ class CommandManager {
         cmd.errorCode == SendbirdError.userNotExist;
     if (authenticationError) {
       final exception = SendbirdException(code: cmd.errorCode,
-          message: cmd.errorMessage, sendStage: SendStage.afterWrite);
+          message: safeErrorMessage(cmd.errorMessage),
+          sendStage: SendStage.afterWrite);
       final login = _chat.chatContext.loginCompleter;
       _chat.chatContext.loginCompleter = null;
       if (login != null && !login.isCompleted) login.completeError(exception);
@@ -1106,19 +1106,18 @@ class CommandManager {
     }
     if (_chat.connectionManager.isRecoveringTransport) {
       _chat.connectionManager.failTransportAttempt(SendbirdException(
-          code: cmd.errorCode, message: cmd.errorMessage));
+          code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage)));
       return;
     }
     await _chat.connectionManager.disconnect(logout: true);
     throw WebSocketFailedException(
-        code: cmd.errorCode, message: cmd.errorMessage);
+        code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage));
   }
 
   Future<void> _processSystemEvent(Command cmd) async {
     final event = ChannelEvent.fromJsonWithChat(_chat, cmd.payload);
 
-    sbLog.d(StackTrace.current,
-        () => '[SYEV] cat: ${cmd.payload['cat']}, category: ${event.category}, channelUrl: ${event.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     switch (event.category) {
       case ChannelEventCategory.typingStart:
@@ -1199,11 +1198,11 @@ class CommandManager {
     try {
       final user = User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1224,7 +1223,7 @@ class CommandManager {
         _chat.eventManager.notifyChannelTypingStatusUpdated(groupChannel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1234,11 +1233,11 @@ class CommandManager {
           ? RestrictedUser.fromJsonWithChat(_chat, event.data)
           : User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (banned) {
         if (channel is OpenChannel && user.isCurrentUser) {
@@ -1268,7 +1267,7 @@ class CommandManager {
         _chat.eventManager.notifyUserUnbanned(channel, user);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1278,11 +1277,11 @@ class CommandManager {
           ? RestrictedUser.fromJsonWithChat(_chat, event.data)
           : User.fromJsonWithChat(_chat, event.data);
 
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1310,17 +1309,17 @@ class CommandManager {
         _chat.eventManager.notifyUserUnmuted(channel, user);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelJoin(ChannelEvent event, bool joined) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1344,8 +1343,8 @@ class CommandManager {
           }
         } else {
           final groupChannel =
-              await GroupChannel.getChannelFromCache(event.channelUrl,
-                  chat: _chat);
+              await _resolveChannel(GroupChannel.getChannelFromCache(event.channelUrl,
+                  chat: _chat));
 
           if (groupChannel != null) {
             if (groupChannel.isSuper) {
@@ -1374,17 +1373,17 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelInvite(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1424,17 +1423,17 @@ class CommandManager {
         );
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelDeclineInvitation(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1460,14 +1459,14 @@ class CommandManager {
         );
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelEnter(ChannelEvent event, bool entered) async {
     try {
       if (event.channelType == ChannelType.open) {
-        final channel = await OpenChannel.getChannel(event.channelUrl, chat: _chat);
+        final channel = await _resolveChannel(OpenChannel.getChannel(event.channelUrl, chat: _chat));
         final user = event.user;
         if (user == null) throw MalformedDataException();
 
@@ -1482,17 +1481,17 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelFrozen(ChannelEvent event, bool frozen) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       channel.isFrozen = frozen;
 
@@ -1502,7 +1501,7 @@ class CommandManager {
         _chat.eventManager.notifyChannelUnfrozen(channel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1512,11 +1511,11 @@ class CommandManager {
     bool hidden,
   ) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1538,17 +1537,17 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelMetaData(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final cachedMetaData = _chat.channelCache
               .find<MetaDataCache>(channelKey: event.channelUrl) ??
@@ -1569,31 +1568,31 @@ class CommandManager {
 
       _chat.eventManager.notifyMetaDataChanged(channel, event.data);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelMetaCounter(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       _chat.eventManager.notifyMetaCountersChanged(channel, event.data);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processChannelOperators(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       if (channel is OpenChannel) {
         channel.operators = event.operators;
@@ -1614,14 +1613,13 @@ class CommandManager {
 
       _chat.eventManager.notifyOperatorUpdated(channel);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
   Future<void> _processMemberInfoUpdated(ChannelEvent event) async {
     try {
-      sbLog.e(StackTrace.current,
-          'channelUrl: ${event.channelUrl}, data: ${event.data}');
+      sbLog.e(StackTrace.current);
 
       // Parse updated users from event data
       final List<User> updatedUsers = [];
@@ -1637,24 +1635,22 @@ class CommandManager {
       }
 
       if (updatedUsers.isEmpty) {
-        sbLog.e(StackTrace.current,
-            'No updated users found in event data: ${event.data}');
+        sbLog.e(StackTrace.current);
         return;
       }
 
-      sbLog.e(StackTrace.current,
-          '_processMemberInfoUpdated: ${updatedUsers.length}');
+      sbLog.e(StackTrace.current);
       // Use cached channel directly to keep the same object reference
       // as the one in GroupChannelCollection.channelList
       GroupChannel? groupChannel =
           _chat.channelCache.find<GroupChannel>(channelKey: event.channelUrl);
 
       if (groupChannel == null) {
-        final channel = await BaseChannel.getBaseChannel(
+        final channel = await _resolveChannel(BaseChannel.getBaseChannel(
           event.channelType,
           event.channelUrl,
           chat: _chat,
-        );
+        ));
         groupChannel = _eitherGroupOrFeed(channel);
       }
 
@@ -1667,7 +1663,7 @@ class CommandManager {
         _chat.eventManager.notifyChannelChanged(groupChannel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1677,11 +1673,11 @@ class CommandManager {
         return;
       }
 
-      final channel = await BaseChannel.refreshChannel(
+      final channel = await _resolveChannel(BaseChannel.refreshChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      ); // Check
+      )); // Check
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1696,7 +1692,7 @@ class CommandManager {
       channel.saveToCache(_chat);
       _chat.eventManager.notifyChannelChanged(channel);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1711,11 +1707,11 @@ class CommandManager {
 
   Future<void> _processChannelPinnedMessage(ChannelEvent event) async {
     try {
-      final channel = await BaseChannel.getBaseChannel(
+      final channel = await _resolveChannel(BaseChannel.getBaseChannel(
         event.channelType,
         event.channelUrl,
         chat: _chat,
-      );
+      ));
 
       final GroupChannel? groupChannel = _eitherGroupOrFeed(channel);
       if (groupChannel != null) {
@@ -1735,7 +1731,7 @@ class CommandManager {
         _chat.eventManager.notifyPinnedMessageUpdated(groupChannel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'eventCategory: ${event.category}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1790,8 +1786,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
-          chat: _chat);
+      final channel = await _resolveChannel(GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat));
 
       final event = PollVoteEvent.fromJson(cmd.payload);
       _chat.eventManager.notifyPollVoted(channel, event);
@@ -1802,8 +1798,8 @@ class CommandManager {
     if (_isFeedChannel(cmd)) return;
 
     if (_isGroupChannel(cmd)) {
-      final channel = await GroupChannel.getChannel(cmd.payload['channel_url'],
-          chat: _chat);
+      final channel = await _resolveChannel(GroupChannel.getChannel(cmd.payload['channel_url'],
+          chat: _chat));
 
       if (cmd.payload['poll']['status'] == 'removed') {
         _chat.eventManager

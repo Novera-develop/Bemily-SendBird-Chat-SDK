@@ -6,7 +6,7 @@ part of 'group_channel.dart';
 extension GroupChannelOperation on GroupChannel {
   /// Invites `User`s top this channel.
   Future<void> invite(List<String> userIds) async {
-    sbLog.i(StackTrace.current, 'userIds: $userIds');
+    sbLog.i(StackTrace.current);
 
     if (userIds.isEmpty) {
       throw InvalidParameterException();
@@ -22,7 +22,7 @@ extension GroupChannelOperation on GroupChannel {
   /// Accepts the invitation sent to the current `User`.
   /// After the acceptance, the `User` will be joined to this `GroupChannel`.
   Future<void> acceptInvitation({String? accessCode}) async {
-    sbLog.i(StackTrace.current, 'accessCode: $accessCode');
+    sbLog.i(StackTrace.current);
 
     await chat.apiClient.send(GroupChannelInvitationAcceptRequest(
       chat,
@@ -41,7 +41,7 @@ extension GroupChannelOperation on GroupChannel {
 
   /// Joins this channel if this channel is public.
   Future<void> join({String? accessCode}) async {
-    sbLog.i(StackTrace.current, 'accessCode: $accessCode');
+    sbLog.i(StackTrace.current);
 
     await chat.apiClient.send(GroupChannelJoinRequest(
       chat,
@@ -72,8 +72,8 @@ extension GroupChannelOperation on GroupChannel {
     if (chat.commandManager.messageOffsetTsCompleterMap[channelUrl] != null) {
       return;
     }
-    chat.commandManager.messageOffsetTsCompleterMap[channelUrl] =
-        Completer<int?>();
+    final pendingOffset = Completer<int?>();
+    chat.commandManager.messageOffsetTsCompleterMap[channelUrl] = pendingOffset;
 
     try {
       bool isOffsetChanged = false;
@@ -109,9 +109,8 @@ extension GroupChannelOperation on GroupChannel {
     } catch (_) {
       rethrow;
     } finally {
-      if (chat.commandManager.messageOffsetTsCompleterMap[channelUrl] != null) {
-        chat.commandManager.messageOffsetTsCompleterMap[channelUrl]!
-            .complete(messageOffsetTimestamp);
+      if (identical(chat.commandManager.messageOffsetTsCompleterMap[channelUrl], pendingOffset)) {
+        pendingOffset.complete(messageOffsetTimestamp);
         chat.commandManager.messageOffsetTsCompleterMap.remove(channelUrl);
       }
     }

@@ -7,7 +7,7 @@ extension BaseChannelOperator on BaseChannel {
   /// Add operators to the channel.
   /// See [https://docs.sendbird.com/platform/user_type#3_operator](https://docs.sendbird.com/platform/user_type#3_operator) for the explanations on the operators.
   Future<void> addOperators(List<String> userIds) async {
-    sbLog.i(StackTrace.current, 'userIds: $userIds');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userIds.isEmpty) {
@@ -25,7 +25,7 @@ extension BaseChannelOperator on BaseChannel {
   /// Remove operators from the channel.
   /// See [https://docs.sendbird.com/platform/user_type#3_operator](https://docs.sendbird.com/platform/user_type#3_operator) for the explanations on the operators.
   Future<void> removeOperators(List<String> userIds) async {
-    sbLog.i(StackTrace.current, 'userIds: $userIds');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (userIds.isEmpty) {

@@ -17,6 +17,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/connection_state/connecting_
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/disconnected_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/reconnecting_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_client.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
@@ -182,7 +183,7 @@ class ConnectionManager {
     });
   }
   Future<bool> reconnectAfterSessionRefresh({bool restartTransport = false}) {
-    if (_retryBudgetExhausted) return Future.value(false);
+    if (chat.chatContext.isLoggingOut || _retryBudgetExhausted) return Future.value(false);
     return runZoned(() async {
       if (!restartTransport && _scheduledReconnect != null) return true;
       if (!restartTransport) {
@@ -247,7 +248,7 @@ class ConnectionManager {
     final previous = _currentState;
     if (previous is DelayedConnectingState) previous.cancelRetryAfterTimer();
     _currentState = state;
-    sbLog.i(StackTrace.current, _currentState.runtimeType.toString());
+    sbLog.i(StackTrace.current);
     return true;
   }
 
@@ -372,6 +373,7 @@ class ConnectionManager {
   // [byUser] is an explicit reconnect() call by the app. An automatic reconnect does
   // not open a socket while the app is backgrounded; the resume path does.
   Future<bool> reconnect({required bool reset, bool byUser = false}) async {
+    if (chat.chatContext.isLoggingOut) return false;
     if (Zone.current[_budgetRenewalGrantedZone] == true) {
       return await _currentState.reconnect(reset: reset, byUser: byUser);
     }
@@ -391,7 +393,7 @@ class ConnectionManager {
   ///      since we drive the reconnect ourselves.
   ///   6. Start doReconnect(reset: true) for a fresh connection with no backoff.
   Future<void> reconnectForNetworkChange() async {
-    bool canReconnect() => !chat.isBackground && !_authRequired && _isAttemptCurrent;
+    bool canReconnect() => !chat.chatContext.isLoggingOut && !chat.isBackground && !_authRequired && _isAttemptCurrent;
     if (!canReconnect() || _recovery != null || _serverDelay > Duration.zero) return;
     if (chat.chatContext.currentUser == null &&
         chat.chatContext.currentUserId == null) return;
@@ -451,7 +453,7 @@ class ConnectionManager {
     String? wsHost,
   }) {
     chat.chatContext
-      ..currentUserId = userId
+      ..selectUser(userId)
       ..accessToken = accessToken
       ..nickname = nickname
       ..apiHost = apiHost ?? chat.chatContext.apiHost ?? getDefaultApiHost()
@@ -480,7 +482,7 @@ class ConnectionManager {
     final socket = _socketIdentity;
     if (!_isPublicConnectCurrent || !_isSocketStartCurrent(socket) ||
         shouldStart?.call() == false) throw ConnectionCanceledException();
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
 
     if (!isDelayedConnecting) {
       chat.connectionManager.changeState(ConnectingState(chat: chat));
@@ -580,10 +582,7 @@ class ConnectionManager {
       _socketIdentity = Object();
       _clearingSocket = _socketIdentity;
     }
-    sbLog.i(
-      StackTrace.current,
-      'clear: $clear, logout: $logout, userId: ${chat.chatContext.currentUserId}',
-    );
+    sbLog.i(StackTrace.current);
 
     if (clear || logout || chat.dbManager.isEnabled() == false) {
       if (chat.chatContext.loginCompleter != null &&
@@ -615,6 +614,27 @@ class ConnectionManager {
             !identical(disconnectReservation, _sdkReservation)));
     }
 
+    void clearRequests() {
+      chat.commandManager.clearCompleterMap(e: ConnectionCanceledException());
+      chat.messageQueueMap.forEach((key, q) => q.cleanUp());
+      chat.messageQueueMap.clear();
+      chat.uploadTaskMap.clear();
+      chat.pendingChannelFetches.clear();
+
+      chat.channelCache.cleanUp();
+      chat.commandManager.cleanUp();
+      chat.apiClient.cleanUp();
+    }
+
+    final disconnectedUserId = chat.chatContext.currentUserId ?? '';
+    Future<void>? deletingKey;
+    if (logout) {
+      chat.chatContext.beginLogout();
+      chat.apiClient.clearRequestDedup();
+      clearRequests();
+      deletingKey = chat.sessionManager.setSessionKey(null, logout: true);
+    }
+
     // Check
     if (!isDisconnected()) {
       await webSocketClient.close();
@@ -624,8 +644,6 @@ class ConnectionManager {
     // The request-dedup cache is per-connection session state; drop it on every
     // WS teardown so a reconnect never reuses a previous session's result.
     chat.apiClient.clearRequestDedup();
-
-    final disconnectedUserId = chat.chatContext.currentUserId ?? '';
 
     if (clear && _reconnectNotificationPending) {
       notifyReconnectFailed();
@@ -638,21 +656,14 @@ class ConnectionManager {
       chat.statManager.closeWsSpan();
       await chat.collectionManager.resetReadCheckpoints();
       if (supersededBackgroundClose()) return;
-      chat.messageQueueMap.forEach((key, q) => q.cleanUp());
-      chat.messageQueueMap.clear();
-      // chat.uploads.forEach((key, value) => _api.cancelUploadingFile(key));
-      chat.uploadTaskMap.clear();
-
-      chat.channelCache.cleanUp();
-      chat.sessionManager.cleanUp();
-      chat.commandManager.cleanUp();
-      chat.apiClient.cleanUp();
+      if (!logout) clearRequests();
 
       if (logout) {
+        await deletingKey;
+        if (supersededBackgroundClose()) return;
         await chat.eventDispatcher.onLogout();
         if (supersededBackgroundClose()) return;
 
-        chat.chatContext.cleanUp();
         chat.collectionManager.cleanUpGroupChannelCollections();
         chat.collectionManager.cleanUpMessageCollections();
 
@@ -667,6 +678,7 @@ class ConnectionManager {
         if (supersededBackgroundClose()) return;
         await MessageRetentionManager().clearConfigTs(chat.chatContext.appId);
         if (supersededBackgroundClose()) return;
+        chat.chatContext.finishLogout();
       }
     } else {
       await chat.eventDispatcher.onDisconnected();
@@ -710,7 +722,7 @@ class ConnectionManager {
     bool isDelayedConnecting = false,
     bool restartWithoutLogin = false,
   }) async {
-    if (_authRequired || (foregroundOnly && chat.isBackground)) return false;
+    if (chat.chatContext.isLoggingOut || _authRequired || (foregroundOnly && chat.isBackground)) return false;
     if (_recovery != null) return true;
     if (_serverDelay > Duration.zero) {
       _restoreServerRetry();
@@ -770,10 +782,7 @@ class ConnectionManager {
     changeState(ReconnectingState(chat: chat));
     chat.chatContext.reconnectTask?.increaseRetryCount(reset: reset); // Check
 
-    sbLog.i(
-      StackTrace.current,
-      '[Timer()] ${chat.chatContext.reconnectTask?.backOffPeriod}sec, ${chat.chatContext.reconnectTask?.retryCount}/${chat.chatContext.reconnectTask?.config.maximumRetryCount}',
-    );
+    sbLog.i(StackTrace.current);
 
     reconnectTimer?.cancel();
     final delay = Duration(seconds: chat.chatContext.reconnectTask!.backOffPeriod);
@@ -786,10 +795,7 @@ class ConnectionManager {
       if (!canStart()) return;
       if (!_isSocketStartCurrent(socket)) return;
       try {
-        sbLog.i(
-          StackTrace.current,
-          '[Timer() => RUN] ${chat.chatContext.reconnectTask?.backOffPeriod}sec, ${chat.chatContext.reconnectTask?.retryCount}/${chat.chatContext.reconnectTask?.config.maximumRetryCount}',
-        );
+        sbLog.i(StackTrace.current);
 
         if (chat.chatContext.reconnectTask?.retryCount == 1 ||
             !_reconnectNotificationPending) {
@@ -828,7 +834,8 @@ class ConnectionManager {
   Future<void> _reconnect({required bool Function() canStart}) async {
     final socket = _socketIdentity;
     // ===== Reconnect =====
-    final sessionKey = await chat.sessionManager.getSessionKey();
+    final sessionKey = _retryWithoutSessionKey && chat.chatContext.sessionKey == null
+        ? null : await chat.sessionManager.getSessionKey();
     if (!canStart() || !_isSocketStartCurrent(socket)) return;
     final params = {
       if (sessionKey == null) 'user_id': chat.chatContext.currentUserId,
@@ -864,7 +871,7 @@ class ConnectionManager {
       reconnectTimer = null;
     }, (e, s) {
       if (!isCallbackCurrent(socket) || !_isAttemptCurrent) return;
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _failAttempt(e);
 
       if (e is SendbirdException) {
@@ -877,7 +884,7 @@ class ConnectionManager {
           connectionId: chat.chatContext.reconnectTask?.id ?? const Uuid().v4(),
         );
       } else {
-        final exception = WebSocketFailedException(message: e.toString());
+        final exception = WebSocketFailedException(message: safeErrorMessage(e));
 
         chat.statManager.endWsConnectStat(
           hostUrl: url,

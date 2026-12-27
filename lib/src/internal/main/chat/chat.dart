@@ -231,8 +231,7 @@ class Chat with WidgetsBindingObserver {
     try {
       return WidgetsFlutterBinding.ensureInitialized();
     } catch (e) {
-      sbLog.w(StackTrace.current,
-          'WidgetsFlutterBinding.ensureInitialized() failed: $e');
+      sbLog.w(StackTrace.current);
       return null;
     }
   }
@@ -409,13 +408,13 @@ class Chat with WidgetsBindingObserver {
 
   bool isInitialized() {
     final result = chatContext.appId.isNotEmpty;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   String? getApplicationId() {
     final result = chatContext.appId;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -425,7 +424,7 @@ class Chat with WidgetsBindingObserver {
   }
 
   void addExtension(String key, String version) {
-    sbLog.i(StackTrace.current, 'key: $key, version: $version');
+    sbLog.i(StackTrace.current);
     if (key != extensionKeyUiKit) return;
     extensions[key] = version;
   }

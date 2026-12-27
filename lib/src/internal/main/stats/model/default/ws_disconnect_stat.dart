@@ -57,7 +57,7 @@ class WsDisconnectStat extends DefaultStat {
         errorDescription: errorDescription,
       );
     } catch (e) {
-      sbLog.d(StackTrace.current, 'e: ${e.toString()}');
+      sbLog.d(StackTrace.current);
     }
     return null;
   }

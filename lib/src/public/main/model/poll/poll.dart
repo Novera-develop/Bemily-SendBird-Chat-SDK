@@ -83,7 +83,7 @@ class Poll {
     PollCreateParams params, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'params.title: ${params.title}');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     return await chat.apiClient.send(PollCreateRequest(chat, params: params));
@@ -94,7 +94,7 @@ class Poll {
     PollRetrievalParams params, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'params.pollId: ${params.pollId}');
+    sbLog.i(StackTrace.current);
     chat ??= SendbirdChat.instance.chat;
 
     return await chat.apiClient.send(PollGetRequest(
@@ -107,7 +107,7 @@ class Poll {
 
   /// Applies poll update event to this user message's poll.
   bool applyPollUpdateEvent(PollUpdateEvent event) {
-    sbLog.i(StackTrace.current, 'event: $event');
+    sbLog.i(StackTrace.current);
 
     if (id != event.pollId) {
       return false;
@@ -164,7 +164,7 @@ class Poll {
 
   /// Applies poll vote event to this user message's poll.
   bool applyPollVoteEvent(PollVoteEvent event) {
-    sbLog.i(StackTrace.current, 'event: $event');
+    sbLog.i(StackTrace.current);
 
     if (id != event.pollId) {
       return false;

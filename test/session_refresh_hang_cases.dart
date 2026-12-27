@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -76,6 +77,7 @@ class _SessionEvents extends SessionHandler {
 class _Harness {
   _Harness(this.handler,
       {Duration reconnectAttemptDeadline = SendbirdChatOptions.defaultReconnectAttemptDeadline}) {
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     chat = Chat(
       appId: _appId,
@@ -194,6 +196,22 @@ void registerSessionRefreshHangTests() {
     expect(elapsed, lessThan(_innerApiTimeout));
     expect(outcome.error, isA<SessionKeyRefreshFailedException>());
     expect(harness.sessionKeyRequests, 1);
+    harness.dispose();
+    await tester.pump(_settleLimit);
+  });
+
+  testWidgets('P3 default session wait reports 800503 at the SDK deadline',
+      (tester) async {
+    final harness = _Harness(
+        (request, index) async => _json(_expiredBody, _httpBadRequest));
+    harness.chat.connectionManager.requireAuthentication();
+    harness.chat.sessionManager.createAccessTokenRequester();
+    final outcome = harness.send();
+    final elapsed = await _settle(tester, outcome);
+    _expectTerminated(outcome);
+    expect(elapsed, SendbirdChatOptions.defaultReconnectAttemptDeadline);
+    expect(outcome.error, isA<SessionRefreshTimeoutException>());
+    expect((outcome.error as SendbirdException).code, SendbirdError.sessionRefreshTimeout);
     harness.dispose();
     await tester.pump(_settleLimit);
   });

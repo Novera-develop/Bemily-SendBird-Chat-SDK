@@ -49,7 +49,7 @@ extension BaseChannelMessage on BaseChannel {
     String text, {
     UserMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'text: $text');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     final params = UserMessageCreateParams(message: text);
@@ -65,7 +65,7 @@ extension BaseChannelMessage on BaseChannel {
     UserMessageHandler? handler,
     int? resendMessageId,
   }) {
-    sbLog.i(StackTrace.current, 'message: ${params.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (params.message.isEmpty || params.requestId?.isEmpty == true) {
@@ -173,7 +173,7 @@ extension BaseChannelMessage on BaseChannel {
         }
       });
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
 
       if (e is SendbirdException) {
         pendingUserMessage
@@ -213,7 +213,7 @@ extension BaseChannelMessage on BaseChannel {
     UserMessage message, {
     UserMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'message.requestId: ${message.requestId}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.sendingStatus != SendingStatus.failed &&
@@ -239,7 +239,7 @@ extension BaseChannelMessage on BaseChannel {
   /// Updates a `UserMessage` that was previously sent in the channel.
   Future<UserMessage> updateUserMessage(
       int messageId, UserMessageUpdateParams params) async {
-    sbLog.i(StackTrace.current, 'message: ${params.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (messageId <= 0) {
@@ -272,8 +272,7 @@ extension BaseChannelMessage on BaseChannel {
     ProgressHandler? progressHandler,
     int? resendMessageId,
   }) {
-    sbLog.i(StackTrace.current,
-        'params.fileInfo.fileName: ${params.fileInfo.fileName}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (params.fileInfo.hasSource == false) {
@@ -529,7 +528,7 @@ extension BaseChannelMessage on BaseChannel {
       chat.setUploadTask(pendingFileMessage.requestId!, task);
       chat.setMessageQueue(channelUrl, queue);
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       if (isCanceled) return;
       // Timeout already handled: handler + events were fired in onTimeout.
       if (isHandled) return;
@@ -600,7 +599,7 @@ extension BaseChannelMessage on BaseChannel {
     FileMessageHandler? handler,
     ProgressHandler? progressHandler,
   }) {
-    sbLog.i(StackTrace.current, 'message.requestId: ${message.requestId}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.sendingStatus != SendingStatus.failed &&
@@ -690,7 +689,7 @@ extension BaseChannelMessage on BaseChannel {
     UserMessage message,
     List<String> targetLanguages,
   ) async {
-    sbLog.i(StackTrace.current, 'message: ${message.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.messageId <= 0) {
@@ -717,7 +716,7 @@ extension BaseChannelMessage on BaseChannel {
     BaseChannel targetChannel, {
     BaseMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'message: ${message.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {

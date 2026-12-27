@@ -67,7 +67,7 @@ extension GroupChannelCollectionManager on CollectionManager {
           timestamp: lastRequestTsForGroupChannelChangeLogs,
         );
       } else {
-        sbLog.d(StackTrace.current, () => '[request by token] $token');
+        sbLog.d(StackTrace.current);
 
         changeLogs = await _chat.getMyGroupChannelChangeLogs(
           params,
@@ -75,11 +75,7 @@ extension GroupChannelCollectionManager on CollectionManager {
         );
       }
 
-      sbLog.d(
-          StackTrace.current,
-          () => '[updated] ${changeLogs.updatedChannels.length}, '
-          '[deleted] ${changeLogs.deletedChannelUrls.length}, '
-          '[next token]: ${changeLogs.token}');
+      sbLog.d(StackTrace.current);
 
       updatedChannels.addAll(changeLogs.updatedChannels);
       deletedChannelUrls.addAll(changeLogs.deletedChannelUrls);
@@ -119,7 +115,7 @@ extension GroupChannelCollectionManager on CollectionManager {
     List<String>? deletedChannelUrls,
     dynamic eventDetail,
   }) async {
-    sbLog.d(StackTrace.current, () => eventSource.toString());
+    sbLog.d(StackTrace.current);
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled() &&
@@ -194,7 +190,7 @@ extension GroupChannelCollectionManager on CollectionManager {
     List<String>? deletedChannelUrls,
     dynamic eventDetail,
   }) async {
-    sbLog.d(StackTrace.current, () => eventSource.toString());
+    sbLog.d(StackTrace.current);
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
