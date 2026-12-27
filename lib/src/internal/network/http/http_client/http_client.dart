@@ -13,6 +13,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager
 import 'package:sendbird_chat_sdk/src/internal/main/extensions/extensions.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/multipart_request.dart';
 import 'package:sendbird_chat_sdk/src/public/core/channel/base_channel/base_channel.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
@@ -505,6 +506,7 @@ class HttpClient {
     final code = body is Map ? body['code'] as int? : null;
     return RateLimitExceededException(
       code: code,
+      message: safeErrorMessage(body is Map ? body['message'] : response.body),
       httpStatusCode: response.statusCode,
       retryAfter: parseRateLimitRetryAfter(response.headers),
     );
@@ -526,12 +528,13 @@ class HttpClient {
 
     final hasErrorCode =
         response.statusCode >= 400 && response.statusCode < 500;
+    final message = hasErrorCode && body is Map
+        ? safeErrorMessage(body['message']) : null;
     final logFunc = hasErrorCode ? sbLog.e : sbLog.d;
     logFunc(StackTrace.current);
 
-    if (response.statusCode >= 400 && response.statusCode < 500) {
-      final err =
-          SendbirdException(code: body['code']);
+    if (hasErrorCode) {
+      final err = SendbirdException(code: body['code'], message: message);
       errorStreamController?.sink.add(err);
     }
 
@@ -539,11 +542,10 @@ class HttpClient {
       case 200:
         return body;
       case 400:
-        throw BadRequestException(code: body['code']);
+        throw BadRequestException(code: body['code'], message: message);
       case 401:
       case 403:
-        throw UnauthorizedException(
-            code: body['code']);
+        throw UnauthorizedException(code: body['code'], message: message);
       case _httpStatusTooManyRequests:
         throw _rateLimitException(response, body);
       case 500:
@@ -589,7 +591,7 @@ class HttpClient {
 
     if (response.statusCode >= 400 && response.statusCode < 500) {
       final err =
-          SendbirdException(code: body['code']);
+          SendbirdException(code: body['code'], message: safeErrorMessage(body['message']));
       errorStreamController?.sink.add(err);
 
       if (allowSessionKeyRefresh &&

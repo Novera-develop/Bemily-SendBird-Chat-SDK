@@ -71,7 +71,7 @@ extension _NetworkConnection on ConnectionManager {
             }
           }
         } else {
-          final exception = WebSocketFailedException();
+          final exception = WebSocketFailedException(message: safeErrorMessage(e.toString()));
 
           chat.statManager.endWsConnectStat(
             hostUrl: url,
@@ -345,14 +345,15 @@ extension _NetworkConnection on ConnectionManager {
   Future<void> _onWebSocketError(Object e) async {
     if (!isCallbackCurrent(callbackSocket)) return;
     _callbackSdkAttempt?.closed(error: e);
+    final message = safeErrorMessage(e.toString());
     _failPendingLogin(WebSocketFailedException(
-        sendStage: SendStage.afterWrite));
+        message: message, sendStage: SendStage.afterWrite));
     // Immediately fail pending ACK completers so messages go to auto-resend
     // without waiting for the full ACK timeout (webSocketTimeout = 30s).
     // This is especially important on iOS where the watchdog detects a dead
     // socket via the error path (not the clean close path).
     chat.commandManager.clearCompleterMap(
-      e: WebSocketFailedException(),
+      e: WebSocketFailedException(message: message),
     );
     if (_recovery != null || _preserveRecoverySession) {
       _failAttempt(e);

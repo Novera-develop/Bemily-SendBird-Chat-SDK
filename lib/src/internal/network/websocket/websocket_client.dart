@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
@@ -238,7 +239,7 @@ class WebSocketClient {
       _isConnected = false;
       _url = null;
       _cleanUp();
-      throw WebSocketFailedException();
+      throw WebSocketFailedException(message: safeErrorMessage(e.toString()));
     });
   }
 
@@ -361,6 +362,7 @@ class WebSocketClient {
     }, (e, s) {
       sbLog.e(StackTrace.current);
       throw WebSocketFailedException(
+          message: safeErrorMessage(e.toString()),
           sendStage: SendStage.afterWrite);
     });
   }

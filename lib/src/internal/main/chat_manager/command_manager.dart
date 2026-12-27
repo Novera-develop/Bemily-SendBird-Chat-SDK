@@ -18,6 +18,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/read_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/typing_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/string_utils.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/channel_event.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -113,6 +114,7 @@ class CommandManager {
     } catch (e) {
       sbLog.e(StackTrace.current);
       throw WebSocketFailedException(
+          message: safeErrorMessage(e.toString()),
           sendStage: e is SendbirdException ? e.sendStage : null);
     }
   }
@@ -257,7 +259,7 @@ class CommandManager {
       _deadWsTimerMap.remove(cmd.requestId)?.cancel();
       _completerMap.remove(cmd.requestId);
       final exception = error is SendbirdException
-          ? error : SendbirdException();
+          ? error : SendbirdException(message: safeErrorMessage(error.toString()));
       if (stage == SendStage.beforeWrite) {
         exception.sendStage = stage;
       } else {
@@ -304,6 +306,7 @@ class CommandManager {
         }
         completer?.completeError(SendbirdException(
           code: cmd.errorCode,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite,
         ));
         if (cmd.isLogin) await _processError(cmd);
@@ -526,8 +529,6 @@ class CommandManager {
   Future<void> _processBusy(Command cmd) async {
     int? retryAfter;
     int? reasonCode;
-    String? message;
-
     if (cmd.payload['retry_after'] != null &&
         cmd.payload['retry_after'] is int &&
         cmd.payload['retry_after'] >= 0) {
@@ -544,9 +545,7 @@ class CommandManager {
         reasonCode = cmd.payload['reason_code'] as int;
       }
 
-      if (cmd.payload['message'] != null && cmd.payload['message'] is String) {
-        message = cmd.payload['message'] as String;
-      }
+      final message = safeErrorMessage(cmd.payload['message']);
 
       final e = ServerOverloadedException(
         message: message,
@@ -1079,6 +1078,7 @@ class CommandManager {
         cmd.errorCode == SendbirdError.authUnknownError) {
       _chat.connectionManager.retryAfterTransientError(SendbirdException(
           code: cmd.errorCode,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite));
       return;
     }
@@ -1088,6 +1088,7 @@ class CommandManager {
         cmd.errorCode == SendbirdError.userNotExist;
     if (authenticationError) {
       final exception = SendbirdException(code: cmd.errorCode,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite);
       final login = _chat.chatContext.loginCompleter;
       _chat.chatContext.loginCompleter = null;
@@ -1105,12 +1106,12 @@ class CommandManager {
     }
     if (_chat.connectionManager.isRecoveringTransport) {
       _chat.connectionManager.failTransportAttempt(SendbirdException(
-          code: cmd.errorCode));
+          code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage)));
       return;
     }
     await _chat.connectionManager.disconnect(logout: true);
     throw WebSocketFailedException(
-        code: cmd.errorCode);
+        code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage));
   }
 
   Future<void> _processSystemEvent(Command cmd) async {
