@@ -20,7 +20,6 @@ import 'package:sendbird_chat_sdk/src/internal/main/stats/model/default/ws_disco
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_type.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_utils.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/upload_notification_stat_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/upload_stat_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -204,15 +203,7 @@ class StatManager {
           pendingDefaultStats.add(stat);
           await defaultStatPrefs.appendStat(stat);
 
-          final logPrefix = '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},';
-          final statCount = await defaultStatPrefs.statCount;
-          sbLog.d(
-              StackTrace.current,
-              () => '$logPrefix'
-              ' defaultStatPrefs: $statCount,'
-              ' stat: \n${jsonEncoder.convert(stat.toJson())}');
+          sbLog.d(StackTrace.current);
 
           result = true;
         } else if (stat is DailyRecordStat) {
@@ -226,15 +217,7 @@ class StatManager {
           cachedDefaultStats.add(stat);
           await defaultStatPrefs.appendStat(stat);
 
-          final logPrefix = '[StatTest][Append] state: $state'
-              ' pendingDefaultStats: ${pendingDefaultStats.length},'
-              ' cachedDefaultStats: ${cachedDefaultStats.length},';
-          final statCount = await defaultStatPrefs.statCount;
-          sbLog.d(
-              StackTrace.current,
-              () => '$logPrefix'
-              ' defaultStatPrefs: $statCount,'
-              ' stat: \n${jsonEncoder.convert(stat.toJson())}');
+          sbLog.d(StackTrace.current);
 
           await _checkToSendStats(stat);
           result = true;
@@ -621,6 +604,7 @@ class StatManager {
 
   void endApiResultStat({
     required String endpoint,
+    String? operation,
     required String method,
     required bool success,
     int? errorCode,
@@ -641,7 +625,7 @@ class StatManager {
     await appendStat(
       type: StatUtils.getStatTypeString(StatType.apiResult),
       data: <String, dynamic>{
-        'endpoint': endpoint,
+        'endpoint': operation ?? endpoint,
         'method': method,
         'success': success,
         'latency': latency,

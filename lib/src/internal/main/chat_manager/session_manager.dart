@@ -224,7 +224,7 @@ class SessionManager {
         _discardRefresh(refresh);
         return;
       }
-      sbLog.e(StackTrace.current, 'e: $error');
+      sbLog.e(StackTrace.current);
       if (error is SendbirdException && error.code == SendbirdError.accessTokenNotValid) {
         _refresh = null;
         final ownsTransition = _chat.connectionManager.requireAuthentication();
@@ -412,7 +412,7 @@ class SessionManager {
         _discardRefresh(operation);
         return;
       }
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _flushUpdateSessionCompleterList(operation, e: SessionKeyRefreshFailedException());
       _refresh = null;
       _handleRefreshFailure(e);

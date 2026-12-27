@@ -1,5 +1,7 @@
 // Copyright (c) 2023 Sendbird, Inc. All rights reserved.
 
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart'
+    show retryAfterMessagePrefix;
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
 
 enum SendStage { beforeWrite, afterWrite, unknown }
@@ -26,7 +28,10 @@ class SendbirdException implements Exception {
   String toString() {
     final nameString = name != null ? '$name' : (SendbirdException).toString();
     final codeString = code != null ? '($code)' : '';
-    final messageString = message != null ? ': $message' : '';
+    final text = message;
+    final messageString = text == null || text.startsWith(retryAfterMessagePrefix)
+        ? ''
+        : ': $text';
     return '$nameString$codeString$messageString';
   }
 }

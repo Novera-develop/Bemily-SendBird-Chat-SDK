@@ -631,7 +631,7 @@ class EventManager {
   }
 
   void notifySessionError(SendbirdException error) {
-    sbLog.i(StackTrace.current, () => '\n-[error] $error');
+    sbLog.i(StackTrace.current);
     _sessionHandler?.onSessionError(error);
   }
 }

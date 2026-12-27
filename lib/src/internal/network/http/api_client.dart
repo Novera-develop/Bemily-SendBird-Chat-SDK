@@ -8,8 +8,10 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.da
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/session_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/stats/stat_manager.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/http_client.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/api_request.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/user/push/user_push_unregister_request.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 
 class ApiClient {
@@ -53,7 +55,8 @@ class ApiClient {
       queryParams: request.queryParams,
     );
 
-    final allowRefresh = !request.refreshesSessionKey;
+    final allowRefresh = !request.refreshesSessionKey &&
+        !request.headers.containsKey(ApiRequest.sessionKeyHeader);
 
     try {
       // inject current user id if field is empty when only needs
@@ -134,17 +137,19 @@ class ApiClient {
 
       _statManager?.endApiResultStat(
         endpoint: uri.toString(),
+        operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
         method: request.method.name.toUpperCase(),
         success: true,
       );
 
       return res as T;
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
 
       if (e is SendbirdException) {
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: e.code,
@@ -153,14 +158,16 @@ class ApiClient {
 
         rethrow;
       } else {
+        final message = safeErrorMessage(e);
         final exception = e is TimeoutException
-            ? NetworkErrorException(message: e.toString())
-            : RequestFailedException(message: e.toString(),
+            ? NetworkErrorException(message: message)
+            : RequestFailedException(message: message,
                 isTransientTransport: e is io.SocketException || e is io.HttpException ||
                     e is http.ClientException);
 
         _statManager?.endApiResultStat(
           endpoint: uri.toString(),
+          operation: request is UserPushTokenUnregisterRequest ? request.runtimeType.toString() : null,
           method: request.method.name.toUpperCase(),
           success: false,
           errorCode: exception.code,

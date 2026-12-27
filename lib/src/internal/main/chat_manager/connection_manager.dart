@@ -17,6 +17,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/connection_state/connecting_
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/disconnected_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/connection_state/reconnecting_state.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_client.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
@@ -451,7 +452,7 @@ class ConnectionManager {
     String? wsHost,
   }) {
     chat.chatContext
-      ..currentUserId = userId
+      ..selectUser(userId)
       ..accessToken = accessToken
       ..nickname = nickname
       ..apiHost = apiHost ?? chat.chatContext.apiHost ?? getDefaultApiHost()
@@ -858,7 +859,7 @@ class ConnectionManager {
       reconnectTimer = null;
     }, (e, s) {
       if (!isCallbackCurrent(socket) || !_isAttemptCurrent) return;
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _failAttempt(e);
 
       if (e is SendbirdException) {
@@ -871,7 +872,7 @@ class ConnectionManager {
           connectionId: chat.chatContext.reconnectTask?.id ?? const Uuid().v4(),
         );
       } else {
-        final exception = WebSocketFailedException(message: e.toString());
+        final exception = WebSocketFailedException(message: safeErrorMessage(e));
 
         chat.statManager.endWsConnectStat(
           hostUrl: url,

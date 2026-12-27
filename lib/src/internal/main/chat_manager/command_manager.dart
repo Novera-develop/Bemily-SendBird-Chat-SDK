@@ -18,7 +18,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/read_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/typing_status.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/channel_event.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/event/login_event.dart';
@@ -73,7 +73,7 @@ class CommandManager {
       try {
         observer(requestId, SendStage.afterWrite);
       } catch (error, stack) {
-        sbLog.e(stack, error.toString());
+        sbLog.e(stack);
       }
     }
   }
@@ -101,7 +101,7 @@ class CommandManager {
         commandList.add(command);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
     }
     return commandList;
   }
@@ -112,8 +112,9 @@ class CommandManager {
       await _chat.commandManager.sendCommand(Command.buildLOGIUpdateSessionKey(
           hasCallback, _chat.chatContext.accessToken));
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
-      throw WebSocketFailedException(message: e.toString(),
+      sbLog.e(StackTrace.current);
+      throw WebSocketFailedException(
+          message: safeErrorMessage(e),
           sendStage: e is SendbirdException ? e.sendStage : null);
     }
   }
@@ -188,8 +189,7 @@ class CommandManager {
           !_chat.connectionManager.webSocketClient.isConnected()) {
         throw ConnectionRequiredException();
       }
-      sbLog.d(StackTrace.current,
-          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${cmd.payload}');
+      sbLog.d(StackTrace.current);
       final encoded = cmd.encode();
       final observers = List<DispatchObserver>.of(_dispatchObservers.values);
       void write() {
@@ -256,7 +256,7 @@ class CommandManager {
       _deadWsTimerMap.remove(cmd.requestId)?.cancel();
       _completerMap.remove(cmd.requestId);
       final exception = error is SendbirdException
-          ? error : SendbirdException(message: error.toString());
+          ? error : SendbirdException(message: safeErrorMessage(error));
       if (stage == SendStage.beforeWrite) {
         exception.sendStage = stage;
       } else {
@@ -268,8 +268,7 @@ class CommandManager {
 
   Future<void> processCommand(Command cmd) async {
     if (cmd.payload['cmd'] == null || cmd.payload['cmd'] != 'PONG') {
-      sbLog.d(StackTrace.current,
-          () => '\n-[cmd] ${cmd.cmd}\n-[payload] ${jsonEncoder.convert(cmd.payload)}');
+      sbLog.d(StackTrace.current);
     }
 
     processUnreadMessageCountPayload(cmd.payload['unread_cnt']);
@@ -304,7 +303,7 @@ class CommandManager {
         }
         completer?.completeError(SendbirdException(
           code: cmd.errorCode,
-          message: cmd.errorMessage,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite,
         ));
         if (cmd.isLogin) await _processError(cmd);
@@ -526,8 +525,6 @@ class CommandManager {
   Future<void> _processBusy(Command cmd) async {
     int? retryAfter;
     int? reasonCode;
-    String? message;
-
     if (cmd.payload['retry_after'] != null &&
         cmd.payload['retry_after'] is int &&
         cmd.payload['retry_after'] >= 0) {
@@ -544,9 +541,7 @@ class CommandManager {
         reasonCode = cmd.payload['reason_code'] as int;
       }
 
-      if (cmd.payload['message'] != null && cmd.payload['message'] is String) {
-        message = cmd.payload['message'] as String;
-      }
+      final message = safeErrorMessage(cmd.payload['message']);
 
       final e = ServerOverloadedException(
         message: message,
@@ -616,10 +611,7 @@ class CommandManager {
             () => 'openChannel enter() => OK (name: ${openChannel.name})',
           );
         }).catchError((e) {
-          sbLog.e(
-            StackTrace.current,
-            'openChannel enter() => Failed (e: $e, name: ${openChannel.name})',
-          );
+          sbLog.e(StackTrace.current);
 
           _chat.channelCache.delete(channelKey: openChannelUrl);
           _chat.chatContext.enteredOpenChannelUrls.remove(openChannelUrl);
@@ -771,7 +763,7 @@ class CommandManager {
         _chat.eventManager.notifyChannelChanged(channel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -848,7 +840,7 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -867,7 +859,7 @@ class CommandManager {
       );
       _chat.eventManager.notifyMessageDeleted(channel, event.messageId);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -975,7 +967,7 @@ class CommandManager {
         }
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -998,7 +990,7 @@ class CommandManager {
         _chat.eventManager.notifyDeliveryStatusUpdated(groupChannel);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1020,7 +1012,7 @@ class CommandManager {
         _chat.eventManager.notifyThreadInfoUpdated(groupChannel, event);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1036,7 +1028,7 @@ class CommandManager {
 
       _chat.eventManager.notifyReactionUpdated(channel, event);
     } catch (e) {
-      sbLog.e(StackTrace.current, 'cmd: ${cmd.cmd}, e: $e');
+      sbLog.e(StackTrace.current);
     }
   }
 
@@ -1056,8 +1048,7 @@ class CommandManager {
   }
 
   Future<void> _processError(Command cmd) async {
-    sbLog.e(StackTrace.current,
-        'cmd: ${cmd.cmd}, errorMessage: ${cmd.errorMessage ?? ''}');
+    sbLog.e(StackTrace.current);
 
     if (cmd.errorCode == SendbirdError.sessionKeyExpired) {
       final connection = _chat.connectionManager;
@@ -1073,7 +1064,8 @@ class CommandManager {
         cmd.errorCode == SendbirdError.tokenExpired ||
         cmd.errorCode == SendbirdError.authUnknownError) {
       _chat.connectionManager.retryAfterTransientError(SendbirdException(
-          code: cmd.errorCode, message: cmd.errorMessage,
+          code: cmd.errorCode,
+          message: safeErrorMessage(cmd.errorMessage),
           sendStage: SendStage.afterWrite));
       return;
     }
@@ -1083,7 +1075,8 @@ class CommandManager {
         cmd.errorCode == SendbirdError.userNotExist;
     if (authenticationError) {
       final exception = SendbirdException(code: cmd.errorCode,
-          message: cmd.errorMessage, sendStage: SendStage.afterWrite);
+          message: safeErrorMessage(cmd.errorMessage),
+          sendStage: SendStage.afterWrite);
       final login = _chat.chatContext.loginCompleter;
       _chat.chatContext.loginCompleter = null;
       if (login != null && !login.isCompleted) login.completeError(exception);
@@ -1100,12 +1093,12 @@ class CommandManager {
     }
     if (_chat.connectionManager.isRecoveringTransport) {
       _chat.connectionManager.failTransportAttempt(SendbirdException(
-          code: cmd.errorCode, message: cmd.errorMessage));
+          code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage)));
       return;
     }
     await _chat.connectionManager.disconnect(logout: true);
     throw WebSocketFailedException(
-        code: cmd.errorCode, message: cmd.errorMessage);
+        code: cmd.errorCode, message: safeErrorMessage(cmd.errorMessage));
   }
 
   Future<void> _processSystemEvent(Command cmd) async {

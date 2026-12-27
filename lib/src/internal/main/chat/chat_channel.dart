@@ -20,7 +20,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<GroupChannelChangeLogs>(
         GroupChannelChangeLogsGetRequest(this, params,
@@ -34,7 +34,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<FeedChannelChangeLogs>(
         FeedChannelChangeLogsGetRequest(this, params,
@@ -81,7 +81,7 @@ extension ChatChannel on Chat {
   }
 
   Future<void> markAsDelivered({required Map<String, dynamic> data}) async {
-    sbLog.i(StackTrace.current, 'data: $data');
+    sbLog.i(StackTrace.current);
 
     Map<String, dynamic>? sendbird =
         data['sendbird'] != null ? jsonDecode(data['sendbird']) : null;
@@ -110,18 +110,16 @@ extension ChatChannel on Chat {
         return;
       }
 
-      final sessionKey = await sessionManager.getSessionKey();
-      sessionManager.setSessionKey(tempSessionKey);
-
       try {
         final ts = await apiClient.send<int>(GroupChannelMarkAsDeliveredRequest(
           this,
           channelUrl: channelUrl,
           userId: userId,
           timestamp: createdAt,
+          sessionKey: tempSessionKey,
         ));
 
-        if (userId.isNotEmpty) {
+        if (userId.isNotEmpty && userId == chatContext.currentUserId) {
           final deliveryStatus = DeliveryStatus(
             channelUrl: channelUrl,
             updatedDeliveryStatus: {userId: ts},
@@ -130,8 +128,7 @@ extension ChatChannel on Chat {
         }
       } catch (e) {
         sbLog.e(StackTrace.current, e.toString());
-      } finally {
-        sessionManager.setSessionKey(sessionKey);
+
       }
     } else {
       throw InvalidParameterException();

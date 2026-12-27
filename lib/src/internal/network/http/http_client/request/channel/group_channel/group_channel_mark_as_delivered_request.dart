@@ -13,7 +13,9 @@ class GroupChannelMarkAsDeliveredRequest extends ApiRequest {
     required String channelUrl,
     required String userId,
     required int timestamp,
+    required String sessionKey,
   }) : super(chat: chat, userId: userId) {
+    headers[ApiRequest.sessionKeyHeader] = sessionKey;
     url = 'group_channels/$channelUrl/messages/mark_as_delivered';
     body = {'user_id': userId, 'ts': timestamp};
   }
