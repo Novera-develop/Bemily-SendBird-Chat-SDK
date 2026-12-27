@@ -451,7 +451,7 @@ class ConnectionManager {
     String? wsHost,
   }) {
     chat.chatContext
-      ..currentUserId = userId
+      ..selectUser(userId)
       ..accessToken = accessToken
       ..nickname = nickname
       ..apiHost = apiHost ?? chat.chatContext.apiHost ?? getDefaultApiHost()

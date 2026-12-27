@@ -76,8 +76,10 @@ class ChatContext {
   Map<String, String> apiHeaders = {};
 
   // WebSocketClient
-  int pingInterval = 15;
-  int watchdogInterval = 5;
+  static const _defaultPing = 15;
+  static const _defaultWatchdog = 5;
+  int pingInterval = _defaultPing;
+  int watchdogInterval = _defaultWatchdog;
 
   void init({
     required Chat chat,
@@ -121,10 +123,15 @@ class ChatContext {
     return (services.contains(Service.feed));
   }
 
-  void cleanUp() {
-    accessToken = null;
-    pendingPushToken = null;
+  void selectUser(String userId) {
+    if (currentUserId == userId) return;
+    if (currentUserId != null || currentUser != null || sessionKey != null) {
+      _clearAccount();
+    }
+    currentUserId = userId;
+  }
 
+  void _clearAccount() {
     currentUser = null;
     currentUserId = null;
     nickname = null;
@@ -138,17 +145,24 @@ class ChatContext {
     requestDedupIntervalMs = 0;
     reconnectConfig = _getDefaultReconnectConfiguration(); // Check
 
-    loginCompleter = null;
+    pingInterval = _defaultPing;
+    watchdogInterval = _defaultWatchdog;
     reconnectTask = ReconnectTask(_getDefaultReconnectConfiguration()); // Check
     connectingUrl = null;
 
     enteredOpenChannelUrls.clear();
 
+    unreadMessageCountInfo =
+        UnreadMessageCountInfo(all: 0, customTypes: {}, ts: 0);
+  }
+
+  void cleanUp() {
+    _clearAccount();
+    accessToken = null;
+    pendingPushToken = null;
+    loginCompleter = null;
     apiHost = null;
     wsHost = null;
     apiHeaders.clear();
-
-    unreadMessageCountInfo =
-        UnreadMessageCountInfo(all: 0, customTypes: {}, ts: 0);
   }
 }

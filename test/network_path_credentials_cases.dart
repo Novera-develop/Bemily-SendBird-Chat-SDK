@@ -20,6 +20,50 @@ const _loginBarriers = [_beforeSessionWrite, _beforeLoginCompletion];
 const _loginTimeout = Duration(seconds: SendbirdChatOptions.defaultConnectionTimeout);
 
 void registerNetworkCredentialsTests() {
+  const emptyPage = '{"channels":[],"next":"","ts":1}';
+  for (final sameAccount in _cacheModes) {
+    testWidgets('P3 owner during login sameAccount=$sameAccount', (tester) async {
+      final fixture = _Fixture();
+      final chat = fixture.chat;
+      final context = chat.chatContext;
+      final target = sameAccount ? _userId : _cachedUserId;
+      final user = context.currentUser;
+      context
+        ..accessToken = _firstAccessToken
+        ..eKey = _userId
+        ..lastConnectedAt = _one
+        ..requestDedupIntervalMs = _one
+        ..unreadMessageCountInfo.all = _one;
+      String? sent;
+      chat.apiClient = ApiClient(chatContext: context,
+          sessionManager: chat.sessionManager, client: MockClient((request) async {
+        sent = request.headers[_u5gSessionKeyHeader];
+        return http.Response(emptyPage, _u5gHttpOk);
+      }));
+      final login = chat.connect(target, accessToken: _nextAccessToken);
+      await _flush(tester);
+      expect(context.currentUserId == target, isTrue);
+      expect(fixture.sockets.last.loginAccessToken == _nextAccessToken, isTrue);
+      expect(fixture.sockets.last.loginSessionKey, isNull);
+      await GroupChannelListQuery(chat: chat).next();
+      expect(sent == (sameAccount ? _userId : null), isTrue);
+      expect(context.sessionKey == (sameAccount ? _userId : null), isTrue);
+      expect(context.currentUser, sameAccount ? same(user) : isNull);
+      expect(context.eKey == (sameAccount ? _userId : null), isTrue);
+      expect(context.lastConnectedAt, sameAccount ? _one : isNull);
+      expect(context.requestDedupIntervalMs, sameAccount ? _one : _none);
+      expect(context.unreadMessageCountInfo.all, sameAccount ? _one : _none);
+      await fixture.sockets.last.data('$_loginCommand${jsonEncode({
+        ..._loginPayload, _userIdField: target, _sessionKeyField: _nextSessionKey,
+      })}');
+      await _flush(tester);
+      expect((await login).userId == target, isTrue);
+      await GroupChannelListQuery(chat: chat).next();
+      expect(sent == _nextSessionKey, isTrue);
+      fixture.dispose();
+    });
+  }
+
   _registerCredentialRaceTests();
   for (final phase in _connectionPhases) {
     for (final nickname in <String?>[null, _nextNickname]) {
