@@ -114,7 +114,7 @@ class SessionManager {
     if (sessionKey != null && _savedKey == sessionKey && _savedOwner == userId) return;
     _savedKey = null;
     _savedOwner = null;
-    if (userId == null && sessionKey != null) return;
+    if (userId == null) return;
     await _enqueue(() async {
       if (!identical(write, _keyWriteIdentity)) return null;
       final prefs = await SharedPreferences.getInstance();
@@ -124,7 +124,7 @@ class SessionManager {
         await prefs.remove(_versionPath);
         await _store.delete(_sessionKeyPath).timeout(_storageTimeout);
       } else {
-        await _save(prefs, userId!, sessionKey);
+        await _save(prefs, userId, sessionKey);
         if (identical(write, _keyWriteIdentity)) {
           _savedOwner = userId;
           _savedKey = sessionKey;

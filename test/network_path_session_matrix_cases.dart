@@ -154,6 +154,16 @@ void _registerNf5Tests() {
     expect(fixture.connection.connectionSnapshot.authenticated, isTrue);
   });
 
+  testWidgets('P3 temporary delivery without a user preserves the stored login', (tester) async {
+    final h = _Nf5Harness(tester);
+    await h.sessions.setSessionKey(_nextSessionKey);
+    h.fixture.chat.chatContext.currentUserId = null;
+    await h.sessions.setSessionKey(_nf2StaleKey);
+    await h.sessions.setSessionKey(null);
+    h.fixture.chat.chatContext.currentUserId = _userId;
+    expect(await h.sessions.getSessionKey(), _nextSessionKey);
+  });
+
   testWidgets('P3 logout waits behind a pending key write', (tester) async {
     final h = _Nf5Harness(tester);
     h.keys.writeGate = Completer<void>();
