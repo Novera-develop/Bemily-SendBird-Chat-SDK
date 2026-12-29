@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show HttpHeaders, HttpStatus, SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sendbird_chat_sdk/sendbird_chat_sdk.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/command_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/connection_manager.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/api_client.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command_type.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/websocket_client.dart';
@@ -28,6 +33,7 @@ const _reservedText = 'reserved-text';
 void main() {
   _registerReservedFileTests();
   _registerSendStageTests();
+  _registerTextOverHttpTests();
   testWidgets('W20 reserved request survives synchronous send failure', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferences.getInstance();
@@ -495,5 +501,181 @@ void _registerReservedFileTests() {
     expect(second.requestId, matches(_uuidPattern));
     expect(second.requestId, isNot(first.requestId));
     expect(params.requestId, isNull);
+  });
+}
+
+const _sessionKey = 'connection-test-session';
+const _apiHost = 'api.localhost';
+const _textCommand = 'MESG';
+const _customType = 'text-custom-type';
+const _customData = '{"key":"value"}';
+const _parentMessageId = 7;
+const _sentMessageId = 11;
+const _duplicateRequestCode = 400202;
+const _jsonHeaders = {HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8'};
+
+class _TextSend {
+  _TextSend(this.channel, this.socket, this.requests);
+
+  final OpenChannel channel;
+  final _Socket socket;
+  final List<http.Request> requests;
+  final messages = <UserMessage>[];
+  final errors = <SendbirdException?>[];
+}
+
+Future<_TextSend> _textSend({
+  required bool connected,
+  String? sessionKey = _sessionKey,
+  Future<http.Response> Function(http.Request)? respond,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  await SharedPreferences.getInstance();
+  final sdk = SendbirdChat();
+  await sdk.init(appId: _reservedRoom,
+      options: SendbirdChatOptions(useCollectionCaching: false));
+  final chat = sdk.chat;
+  final socket = _Socket(connected: connected);
+  chat.connectionManager = _Connection(socket);
+  chat.chatContext
+    ..currentUser = User(userId: _userId, nickname: _userId)
+    ..currentUserId = _userId
+    ..sessionKey = sessionKey
+    ..apiHost = _apiHost;
+  final requests = <http.Request>[];
+  chat.apiClient = ApiClient(chatContext: chat.chatContext,
+      sessionManager: chat.sessionManager, client: MockClient((request) {
+    requests.add(request);
+    return respond?.call(request) ?? Future.value(_accepted(request));
+  }));
+  final channel = OpenChannel(channelUrl: _reservedRoom,
+      participantCount: _zeroCalls, operators: [])..set(chat);
+  chat.channelCache.insert(channelKey: _reservedRoom, data: channel);
+  return _TextSend(channel, socket, requests);
+}
+
+http.Response _accepted(http.Request request, {bool echoRequestId = true}) {
+  final body = jsonDecode(request.body) as Map<String, dynamic>;
+  return http.Response(jsonEncode({
+    'type': _textCommand,
+    'message_id': _sentMessageId,
+    'message': body['message'],
+    'custom_type': body['custom_type'],
+    'data': body['data'],
+    'channel_url': _reservedRoom,
+    'channel_type': ChannelType.open.name,
+    'created_at': _sentMessageId,
+    if (echoRequestId) 'req_id': body['req_id'],
+    'user': {'user_id': _userId, 'nickname': _userId},
+  }), HttpStatus.ok, headers: _jsonHeaders);
+}
+
+UserMessage _sendText(_TextSend send, {String requestId = _requestId}) =>
+    send.channel.sendUserMessage(
+        UserMessageCreateParams(message: _reservedText, customType: _customType,
+            data: _customData, parentMessageId: _parentMessageId)
+          ..requestId = requestId,
+        handler: (message, error) {
+          send.messages.add(message);
+          send.errors.add(error);
+        });
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var turn = _zeroCalls; turn < _ackSeconds; turn++) {
+    await tester.pump(Duration.zero);
+  }
+}
+
+void _registerTextOverHttpTests() {
+  testWidgets('T1 disconnected text uses one HTTP request with the reserved id',
+      (tester) async {
+    final send = await _textSend(connected: false);
+    final pending = _sendText(send);
+    expect(pending.requestId, _requestId);
+    expect(pending.sendingStatus, SendingStatus.pending);
+    await _settle(tester);
+
+    expect(send.socket.sendCalls, _zeroCalls);
+    expect(send.requests, hasLength(_oneCall));
+    final request = send.requests.single;
+    expect(request.method, 'POST');
+    expect(request.url.path, endsWith('/$_reservedRoom/messages'));
+    expect(jsonDecode(request.body), containsPair('req_id', _requestId));
+    expect(jsonDecode(request.body), allOf(
+        containsPair('message_type', _textCommand),
+        containsPair('user_id', _userId),
+        containsPair('message', _reservedText),
+        containsPair('custom_type', _customType),
+        containsPair('data', _customData),
+        containsPair('parent_message_id', _parentMessageId)));
+    expect(send.errors, [null]);
+    expect(send.messages.single.messageId, _sentMessageId);
+    expect(send.messages.single.requestId, _requestId);
+  });
+
+  testWidgets('T2 a response without the id keeps the reserved id', (tester) async {
+    final send = await _textSend(connected: false,
+        respond: (request) async => _accepted(request, echoRequestId: false));
+    _sendText(send);
+    await _settle(tester);
+    expect(send.messages.single.requestId, _requestId);
+  });
+
+  testWidgets('T3 connected text stays on the WebSocket', (tester) async {
+    final send = await _textSend(connected: true);
+    _sendText(send);
+    await _settle(tester);
+    expect(send.socket.sendCalls, _oneCall);
+    expect(send.requests, isEmpty);
+    send.channel.chat.commandManager
+      ..clearCompleterMap()
+      ..cancelAckTimers();
+    await _settle(tester);
+    expect(send.requests, isEmpty);
+    expect(send.errors.single?.sendStage, SendStage.afterWrite);
+  });
+
+  testWidgets('T4 a socket lost before the write moves the same id to HTTP',
+      (tester) async {
+    final send = await _textSend(connected: true);
+    send.socket.sendError = WebSocketFailedException(sendStage: SendStage.beforeWrite);
+    _sendText(send);
+    await _settle(tester);
+    expect(send.requests, hasLength(_oneCall));
+    expect(jsonDecode(send.requests.single.body), containsPair('req_id', _requestId));
+    expect(send.errors, [null]);
+  });
+
+  testWidgets('T5 without a session key nothing is written', (tester) async {
+    final send = await _textSend(connected: false, sessionKey: null);
+    _sendText(send);
+    await _settle(tester);
+    expect(send.requests, isEmpty);
+    expect(send.errors.single, isA<ConnectionRequiredException>());
+    expect(send.errors.single?.sendStage, SendStage.beforeWrite);
+  });
+
+  testWidgets('T6 a repeated id reports the server code once', (tester) async {
+    final send = await _textSend(connected: false, respond: (_) async => http.Response(
+        jsonEncode({'error': true, 'code': _duplicateRequestCode, 'message': ''}),
+        HttpStatus.badRequest, headers: _jsonHeaders));
+    _sendText(send);
+    await _settle(tester);
+    expect(send.requests, hasLength(_oneCall));
+    expect(send.errors, hasLength(_oneCall));
+    expect(send.errors.single?.code, _duplicateRequestCode);
+    expect(send.messages.single.sendingStatus, SendingStatus.failed);
+    expect(send.messages.single.requestId, _requestId);
+  });
+
+  testWidgets('T7 a broken connection is reported without claiming a stage',
+      (tester) async {
+    final send = await _textSend(connected: false,
+        respond: (_) => Future.error(const SocketException('')));
+    _sendText(send);
+    await _settle(tester);
+    expect(send.errors.single, isA<RequestFailedException>().having(
+        (e) => e.isTransientTransport, 'transient', isTrue));
+    expect(send.errors.single?.sendStage, isNull);
   });
 }

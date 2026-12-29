@@ -25,14 +25,16 @@ class ChannelUserMessageSendRequest extends ApiRequest {
     String? senderId,
     bool markAsRead = false,
     List<String>? additionalMentionedUserIds,
+    String? requestId,
   }) : super(chat: chat, userId: senderId) {
     url = '${channelType.urlString}/$channelUrl/messages';
     body = {
       'message_type': CommandString.userMessage,
-      'user_id': senderId,
+      'user_id': senderId ?? chat.chatContext.currentUserId,
       'mark_as_read': markAsRead,
       if (additionalMentionedUserIds != null)
         'mentioned_user_ids': additionalMentionedUserIds,
+      'req_id': requestId,
     };
 
     body.addAll(params.toJson());

@@ -31,6 +31,7 @@ import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_message_delete_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_message_translate_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_messages_get_request.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_user_message_send_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/operator/channel_operator_add_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/operator/channel_operator_remove_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/reaction/channel_reaction_add_request.dart';

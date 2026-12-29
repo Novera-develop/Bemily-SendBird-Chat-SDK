@@ -150,28 +150,21 @@ extension BaseChannelMessage on BaseChannel {
         Sender.fromUser(chat.chatContext.currentUser, this);
     pendingUserMessage.messageCreateParams = params;
 
-    runZonedGuarded(() {
-      chat.commandManager.sendCommand(cmd).then((result) async {
-        if (result == null) {
-          return;
-        }
+    runZonedGuarded(() async {
+      final message = await _deliverUserMessage(cmd, params);
+      if (message == null) {
+        return;
+      }
 
-        final message = RootMessage.getMessageFromJsonWithChat<UserMessage>(
-          chat,
-          result.payload,
-          commandType: result.cmd,
-        ) as UserMessage;
+      chat.collectionManager.onMessageSentByMe(
+        channel: this,
+        pendingMessage: pendingUserMessage,
+        sentMessage: message,
+      );
 
-        chat.collectionManager.onMessageSentByMe(
-          channel: this,
-          pendingMessage: pendingUserMessage,
-          sentMessage: message,
-        );
-
-        if (handler != null) {
-          handler(message, null);
-        }
-      });
+      if (handler != null) {
+        handler(message, null);
+      }
     }, (e, s) {
       sbLog.e(StackTrace.current);
 
@@ -205,6 +198,41 @@ extension BaseChannelMessage on BaseChannel {
     });
 
     return pendingUserMessage;
+  }
+
+  /// Uses the WebSocket when it is up and the HTTP API otherwise, like
+  /// [sendFileMessage]. The server accepts a request ID once over both routes,
+  /// so sending the same ID again never creates a second message.
+  Future<UserMessage?> _deliverUserMessage(
+    Command cmd,
+    UserMessageCreateParams params,
+  ) async {
+    final hasHttpSession = chat.chatContext.sessionKey != null;
+    if (chat.connectionManager.isConnected() || !hasHttpSession) {
+      try {
+        final result = await chat.commandManager.sendCommand(cmd);
+        if (result == null) return null;
+        return RootMessage.getMessageFromJsonWithChat<UserMessage>(
+          chat,
+          result.payload,
+          commandType: result.cmd,
+        ) as UserMessage;
+      } on SendbirdException catch (e) {
+        if (!hasHttpSession || e.sendStage != SendStage.beforeWrite) rethrow;
+      }
+    }
+
+    final message = await chat.apiClient.send<BaseMessage>(
+      ChannelUserMessageSendRequest(
+        chat,
+        channelType: channelType,
+        channelUrl: channelUrl,
+        params: params,
+        requestId: cmd.requestId,
+      ),
+    ) as UserMessage;
+    message.requestId ??= cmd.requestId;
+    return message;
   }
 
   /// Resends a failed user message.
