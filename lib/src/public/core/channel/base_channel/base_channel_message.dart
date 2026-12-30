@@ -49,7 +49,7 @@ extension BaseChannelMessage on BaseChannel {
     String text, {
     UserMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'text: $text');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     final params = UserMessageCreateParams(message: text);
@@ -65,17 +65,19 @@ extension BaseChannelMessage on BaseChannel {
     UserMessageHandler? handler,
     int? resendMessageId,
   }) {
-    sbLog.i(StackTrace.current, 'message: ${params.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
-    if (params.message.isEmpty) {
+    if (params.message.isEmpty || params.requestId?.isEmpty == true) {
       throw InvalidParameterException();
     }
 
+    final reservedRequestId = params.requestId;
+    params.requestId = null;
     final cmd = Command.buildUserMessage(
       channelUrl,
       params,
-      const Uuid().v4(),
+      reservedRequestId ?? const Uuid().v4(),
     );
 
     final pendingUserMessage =
@@ -148,30 +150,23 @@ extension BaseChannelMessage on BaseChannel {
         Sender.fromUser(chat.chatContext.currentUser, this);
     pendingUserMessage.messageCreateParams = params;
 
-    runZonedGuarded(() {
-      chat.commandManager.sendCommand(cmd).then((result) async {
-        if (result == null) {
-          return;
-        }
+    runZonedGuarded(() async {
+      final message = await _deliverUserMessage(cmd, params);
+      if (message == null) {
+        return;
+      }
 
-        final message = RootMessage.getMessageFromJsonWithChat<UserMessage>(
-          chat,
-          result.payload,
-          commandType: result.cmd,
-        ) as UserMessage;
+      chat.collectionManager.onMessageSentByMe(
+        channel: this,
+        pendingMessage: pendingUserMessage,
+        sentMessage: message,
+      );
 
-        chat.collectionManager.onMessageSentByMe(
-          channel: this,
-          pendingMessage: pendingUserMessage,
-          sentMessage: message,
-        );
-
-        if (handler != null) {
-          handler(message, null);
-        }
-      });
+      if (handler != null) {
+        handler(message, null);
+      }
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
 
       if (e is SendbirdException) {
         pendingUserMessage
@@ -205,13 +200,48 @@ extension BaseChannelMessage on BaseChannel {
     return pendingUserMessage;
   }
 
+  /// Uses the WebSocket when it is up and the HTTP API otherwise, like
+  /// [sendFileMessage]. The server accepts a request ID once over both routes,
+  /// so sending the same ID again never creates a second message.
+  Future<UserMessage?> _deliverUserMessage(
+    Command cmd,
+    UserMessageCreateParams params,
+  ) async {
+    final hasHttpSession = chat.chatContext.sessionKey != null;
+    if (chat.connectionManager.isConnected() || !hasHttpSession) {
+      try {
+        final result = await chat.commandManager.sendCommand(cmd);
+        if (result == null) return null;
+        return RootMessage.getMessageFromJsonWithChat<UserMessage>(
+          chat,
+          result.payload,
+          commandType: result.cmd,
+        ) as UserMessage;
+      } on SendbirdException catch (e) {
+        if (!hasHttpSession || e.sendStage != SendStage.beforeWrite) rethrow;
+      }
+    }
+
+    final message = await chat.apiClient.send<BaseMessage>(
+      ChannelUserMessageSendRequest(
+        chat,
+        channelType: channelType,
+        channelUrl: channelUrl,
+        params: params,
+        requestId: cmd.requestId,
+      ),
+    ) as UserMessage;
+    message.requestId ??= cmd.requestId;
+    return message;
+  }
+
   /// Resends a failed user message.
   /// [message] is a failed user message.
   UserMessage resendUserMessage(
     UserMessage message, {
     UserMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'message.requestId: ${message.requestId}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.sendingStatus != SendingStatus.failed &&
@@ -237,7 +267,7 @@ extension BaseChannelMessage on BaseChannel {
   /// Updates a `UserMessage` that was previously sent in the channel.
   Future<UserMessage> updateUserMessage(
       int messageId, UserMessageUpdateParams params) async {
-    sbLog.i(StackTrace.current, 'message: ${params.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (messageId <= 0) {
@@ -270,8 +300,7 @@ extension BaseChannelMessage on BaseChannel {
     ProgressHandler? progressHandler,
     int? resendMessageId,
   }) {
-    sbLog.i(StackTrace.current,
-        'params.fileInfo.fileName: ${params.fileInfo.fileName}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (params.fileInfo.hasSource == false) {
@@ -323,6 +352,11 @@ extension BaseChannelMessage on BaseChannel {
     }
 
     bool isCanceled = false;
+    // Prevents double-invocation of handler/events when upload times out:
+    // timeout callback fires handler first, then the thrown exception propagates
+    // through AsyncQueue → Zone error handler → runZonedGuarded, which would
+    // otherwise call handler and sendEventsToMessageCollection a second time.
+    bool isHandled = false;
     runZonedGuarded(() async {
       final queue = chat.getMessageQueue(channelUrl);
       final task = AsyncSimpleTask(
@@ -340,6 +374,7 @@ extension BaseChannelMessage on BaseChannel {
                 .timeout(
               Duration(seconds: chat.chatContext.options.fileTransferTimeout),
               onTimeout: () {
+                isHandled = true;
                 pendingFileMessage
                   ..sendingStatus = SendingStatus.failed
                   ..messageId =
@@ -381,7 +416,13 @@ extension BaseChannelMessage on BaseChannel {
 
           String? fileUrl = uploadResponse?.url;
           int? fileSize = uploadResponse?.fileSize;
-          if (fileUrl != null) params.fileInfo.fileUrl = fileUrl;
+          if (fileUrl != null) {
+            params.fileInfo.fileUrl = fileUrl;
+            // Clear binary data after upload so auto-resend uses the URL
+            // instead of re-uploading the file (important for large files like videos)
+            params.fileInfo.file = null;
+            params.fileInfo.fileBytes = null;
+          }
           if (fileSize != null) params.fileInfo.fileSize = fileSize;
 
           final cmd = Command.buildFileMessage(
@@ -515,8 +556,10 @@ extension BaseChannelMessage on BaseChannel {
       chat.setUploadTask(pendingFileMessage.requestId!, task);
       chat.setMessageQueue(channelUrl, queue);
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       if (isCanceled) return;
+      // Timeout already handled: handler + events were fired in onTimeout.
+      if (isHandled) return;
 
       if (e is SendbirdException) {
         pendingFileMessage
@@ -584,7 +627,7 @@ extension BaseChannelMessage on BaseChannel {
     FileMessageHandler? handler,
     ProgressHandler? progressHandler,
   }) {
-    sbLog.i(StackTrace.current, 'message.requestId: ${message.requestId}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.sendingStatus != SendingStatus.failed &&
@@ -674,7 +717,7 @@ extension BaseChannelMessage on BaseChannel {
     UserMessage message,
     List<String> targetLanguages,
   ) async {
-    sbLog.i(StackTrace.current, 'message: ${message.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.messageId <= 0) {
@@ -701,7 +744,7 @@ extension BaseChannelMessage on BaseChannel {
     BaseChannel targetChannel, {
     BaseMessageHandler? handler,
   }) {
-    sbLog.i(StackTrace.current, 'message: ${message.message}');
+    sbLog.i(StackTrace.current);
     checkUnsupportedAction();
 
     if (message.channelUrl != channelUrl) {
@@ -815,7 +858,7 @@ extension BaseChannelMessage on BaseChannel {
         channelUrl: channelUrl,
         params: params,
         token: token,
-        timestamp: timestamp ?? SendbirdChat.maxInt,
+        timestamp: timestamp ?? chat.maxInt,
       ),
     );
   }

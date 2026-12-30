@@ -20,7 +20,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<GroupChannelChangeLogs>(
         GroupChannelChangeLogsGetRequest(this, params,
@@ -34,7 +34,7 @@ extension ChatChannel on Chat {
     String? token,
     int? timestamp,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final res = await apiClient.send<FeedChannelChangeLogs>(
         FeedChannelChangeLogsGetRequest(this, params,
@@ -63,7 +63,7 @@ extension ChatChannel on Chat {
   }
 
   Future<void> markAsRead({required List<String> channelUrls}) async {
-    sbLog.i(StackTrace.current, 'channelUrls: $channelUrls');
+    sbLog.i(StackTrace.current);
 
     if (channelUrls.isEmpty) throw InvalidParameterException();
 
@@ -81,7 +81,7 @@ extension ChatChannel on Chat {
   }
 
   Future<void> markAsDelivered({required Map<String, dynamic> data}) async {
-    sbLog.i(StackTrace.current, 'data: $data');
+    sbLog.i(StackTrace.current);
 
     Map<String, dynamic>? sendbird =
         data['sendbird'] != null ? jsonDecode(data['sendbird']) : null;
@@ -110,18 +110,16 @@ extension ChatChannel on Chat {
         return;
       }
 
-      final sessionKey = await sessionManager.getSessionKey();
-      sessionManager.setSessionKey(tempSessionKey);
-
       try {
         final ts = await apiClient.send<int>(GroupChannelMarkAsDeliveredRequest(
           this,
           channelUrl: channelUrl,
           userId: userId,
           timestamp: createdAt,
+          sessionKey: tempSessionKey,
         ));
 
-        if (userId.isNotEmpty) {
+        if (userId.isNotEmpty && userId == chatContext.currentUserId) {
           final deliveryStatus = DeliveryStatus(
             channelUrl: channelUrl,
             updatedDeliveryStatus: {userId: ts},
@@ -129,9 +127,8 @@ extension ChatChannel on Chat {
           deliveryStatus.saveToCache(this);
         }
       } catch (e) {
-        sbLog.e(StackTrace.current, e.toString());
-      } finally {
-        sessionManager.setSessionKey(sessionKey);
+        sbLog.e(StackTrace.current);
+
       }
     } else {
       throw InvalidParameterException();
@@ -139,7 +136,7 @@ extension ChatChannel on Chat {
   }
 
   Future<int> getGroupChannelCount(MyMemberStateFilter filter) async {
-    sbLog.i(StackTrace.current, 'filter: $filter');
+    sbLog.i(StackTrace.current);
     return await apiClient
         .send<int>(UserGroupChannelCountGetRequest(this, filter));
   }
@@ -148,7 +145,7 @@ extension ChatChannel on Chat {
       [GroupChannelTotalUnreadChannelCountParams? params]) async {
     final result = await apiClient
         .send<int>(UserTotalUnreadChannelCountGetRequest(this, params: params));
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -162,7 +159,7 @@ extension ChatChannel on Chat {
       groupChannelParams: groupChannelParams,
       feedChannelParams: feedChannelParams,
     ));
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -170,26 +167,26 @@ extension ChatChannel on Chat {
       List<UnreadItemKey> keys) async {
     final result = await apiClient.send<GroupChannelUnreadItemCount>(
         UserUnreadItemCountGetRequest(this, keys));
-    sbLog.i(StackTrace.current, 'keys: $keys, return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   int get subscribedTotalUnreadMessageCount {
     final result = chatContext.unreadMessageCountInfo.all;
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   int get subscribedCustomTypeTotalUnreadMessageCount {
     final result = chatContext.unreadMessageCountInfo.customTypes.values
         .reduce((a, b) => a + b);
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
   int? subscribedCustomTypeUnreadMessageCount(String customType) {
     final result = chatContext.unreadMessageCountInfo.customTypes[customType];
-    sbLog.i(StackTrace.current, 'customType: $customType, return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 
@@ -198,7 +195,7 @@ extension ChatChannel on Chat {
   }) async {
     final result = await apiClient.send(
         GroupChannelScheduledMessageTotalCountRequest(this, params: params));
-    sbLog.i(StackTrace.current, 'return: $result');
+    sbLog.i(StackTrace.current);
     return result;
   }
 }

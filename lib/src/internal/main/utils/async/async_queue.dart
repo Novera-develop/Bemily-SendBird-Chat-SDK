@@ -32,10 +32,17 @@ class AsyncQueue<T> {
 
     final completer = _completerMap.remove(hashCode);
     if (completer != null && !completer.isCompleted) {
-      if (_currentOperation?.onCancel != null) {
-        _currentOperation?.onCancel!();
-      }
+      final current = _currentOperation;
+      final task = current?.hashCode == hashCode
+          ? current!
+          : _operationQueue.firstWhere((operation) => operation.hashCode == hashCode);
+      _operationQueue.remove(task);
       completer.complete();
+      try {
+        task.onCancel?.call();
+      } catch (_) {
+        sbLog.e(StackTrace.current);
+      }
       return true;
     }
     return false;
@@ -56,24 +63,38 @@ class AsyncQueue<T> {
 
       if (task is AsyncTask<T>) {
         dynamic res;
+        Object? caughtError;
+        StackTrace? caughtStack;
         try {
           res = await task.func(task.arg);
-        } catch (e) {
-          sbLog.e(StackTrace.current, 'e: $e');
-          _isScheduled = false;
-          rethrow;
+        } catch (e, s) {
+          sbLog.e(StackTrace.current);
+          caughtError = e;
+          caughtStack = s;
         } finally {
           _completerMap.remove(task.hashCode)?.complete(res);
         }
+        // Report error to zone after completing the completer so the
+        // queue continues processing remaining tasks.
+        if (caughtError != null) {
+          Zone.current.handleUncaughtError(caughtError, caughtStack!);
+        }
       } else if (task is AsyncSimpleTask) {
+        Object? caughtError;
+        StackTrace? caughtStack;
         try {
           await task.func();
-        } catch (e) {
-          sbLog.e(StackTrace.current, 'e: $e');
-          _isScheduled = false;
-          rethrow;
+        } catch (e, s) {
+          sbLog.e(StackTrace.current);
+          caughtError = e;
+          caughtStack = s;
         } finally {
           _completerMap.remove(task.hashCode)?.complete();
+        }
+        // Report error to zone after completing the completer so the
+        // queue continues processing remaining tasks.
+        if (caughtError != null) {
+          Zone.current.handleUncaughtError(caughtError, caughtStack!);
         }
       }
     }
@@ -82,10 +103,12 @@ class AsyncQueue<T> {
   void cleanUp() {
     sbLog.d(StackTrace.current);
 
-    for (final operation in _operationQueue) {
+    final current = _currentOperation;
+    if (current != null) cancel(current.hashCode);
+    for (final operation in _operationQueue.toList()) {
       cancel(operation.hashCode);
     }
-    _operationQueue.removeWhere((element) => true);
     _currentOperation = null;
+    _isScheduled = false;
   }
 }

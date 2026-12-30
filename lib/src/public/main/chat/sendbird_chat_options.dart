@@ -3,6 +3,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:sendbird_chat_sdk/sendbird_chat_sdk.dart';
 
+abstract class SessionKeyStore {
+  Future<String?> read(String path);
+  Future<void> write(String path, String value);
+  Future<void> delete(String path);
+}
+
 /// The SendbirdChatOptions class for [SendbirdChat.init].
 class SendbirdChatOptions {
   static const defaultUseCollectionCaching = kIsWeb ? false : true;
@@ -12,6 +18,10 @@ class SendbirdChatOptions {
   static const defaultTypingIndicatorThrottle = 1000;
   static const defaultUseMemberInfoInMessage = true;
   static const defaultUseAutoResend = false;
+  static const defaultReconnectAttemptDeadline = Duration(seconds: 20);
+
+  Duration reconnectAttemptDeadline;
+  final SessionKeyStore? sessionKeyStore;
 
   bool _useCollectionCaching = defaultUseCollectionCaching;
   int _connectionTimeout = defaultConnectionTimeout;
@@ -22,6 +32,8 @@ class SendbirdChatOptions {
   bool _useAutoResend = defaultUseAutoResend;
 
   SendbirdChatOptions({
+    this.sessionKeyStore,
+    this.reconnectAttemptDeadline = defaultReconnectAttemptDeadline,
     bool? useCollectionCaching = defaultUseCollectionCaching,
     int? connectionTimeout = defaultConnectionTimeout,
     int? webSocketTimeout = defaultWebSocketTimeout,

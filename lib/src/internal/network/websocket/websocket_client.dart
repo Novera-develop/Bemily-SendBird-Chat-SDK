@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_context/chat_context.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
+import 'package:sendbird_chat_sdk/src/internal/main/utils/error_message.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/websocket/command/command.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/sendbird_error.dart';
@@ -18,6 +19,7 @@ typedef OnWebSocketConnected = void Function();
 typedef OnWebSocketClosed = void Function({int? unexpectedCloseCode});
 typedef OnWebSocketData = Future<void> Function(dynamic data);
 typedef OnWebSocketError = Future<void> Function(Object error);
+typedef OnWebSocketTransportStart = void Function(void Function() connect);
 
 class WebSocketClient {
   WebSocketChannel? _webSocketChannel;
@@ -34,6 +36,7 @@ class WebSocketClient {
   Timer? _pingTimer;
   Timer? _watchdogTimer;
   Timer? _forceCloseTimer; // Timer for force cleanup
+  final WebSocketChannel Function(Uri)? channelFactory;
 
   int? connectedTs;
   dynamic testData;
@@ -52,6 +55,7 @@ class WebSocketClient {
     required OnWebSocketClosed onWebSocketClosed,
     required OnWebSocketData onWebSocketData,
     required OnWebSocketError onWebSocketError,
+    this.channelFactory,
   })  : _chat = chat,
         _chatContext = chatContext,
         _onWebSocketConnected = onWebSocketConnected,
@@ -64,15 +68,23 @@ class WebSocketClient {
     String? accessToken,
     String? sessionKey,
     bool reconnect = false,
+    OnWebSocketTransportStart? onTransportStart,
   }) {
-    // A reconnect must always re-establish the socket, even when the URL is
-    // unchanged and the socket still looks connected: it re-authenticates with
-    // a refreshed session key (the key travels in the header, not the URL) and
-    // its LOGI response is what completes the reconnect (onReconnectSucceeded).
-    // Skipping it here would strand the SDK in ReconnectingState after the 2nd+
-    // session refresh (reconnect URL is identical across refreshes).
-    if (url == _url && _isConnected && !reconnect) return;
+    // A live socket is kept: ConnectionManager reports the reconnect as done when
+    // no transport was started, and a session refresh replaces the whole client.
+    if (url == _url && _isConnected) return;
 
+    void start() => _connect(url: url, accessToken: accessToken,
+        sessionKey: sessionKey, reconnect: reconnect);
+    if (onTransportStart != null) {
+      onTransportStart(start);
+    } else {
+      start();
+    }
+  }
+
+  void _connect({required String url, String? accessToken,
+      String? sessionKey, required bool reconnect}) {
     // Each connect() attempt gets a monotonically increasing generation; a later
     // attempt bumps it, so an earlier attempt's async callbacks (e.g. the web
     // reconnect timeout) can detect that they were superseded — a null channel
@@ -80,7 +92,7 @@ class WebSocketClient {
     // cleaned up.
     final int myGen = ++_generation;
 
-    sbLog.d(StackTrace.current, '[url] $url');
+    sbLog.d(StackTrace.current);
 
     // Wait for any ongoing close operation to complete and clean up if needed
     bool shouldCleanup = false;
@@ -112,7 +124,7 @@ class WebSocketClient {
       final supersededSink = supersededChannel?.sink;
       if (supersededSink != null) {
         unawaited(supersededSink.close().catchError((e) {
-          sbLog.e(StackTrace.current, 'superseded sink close failed: $e');
+          sbLog.e(StackTrace.current);
         }));
       }
     }
@@ -129,7 +141,10 @@ class WebSocketClient {
     runZonedGuarded(() async {
       Completer? reconnectTimeoutCompleter;
 
-      if (kIsWeb) {
+      final factory = channelFactory;
+      if (factory != null) {
+        _webSocketChannel = factory(Uri.parse(url));
+      } else if (kIsWeb) {
         List<String> protocols = [];
         if (sessionKey != null) {
           protocols.add(
@@ -192,16 +207,21 @@ class WebSocketClient {
       }
 
       _url = url;
-      _isConnected = true;
+      // Do NOT set _isConnected = true here.
+      // On iOS, calling sink.add() before the TCP handshake completes causes
+      // SocketTimeoutException. We set _isConnected = true only after ready
+      // resolves, so any send() attempt before that fails with
+      // WebSocketFailedException (→ auto-resend) instead of crashing.
 
       _webSocketChannel?.ready.then((value) {
-        if (_isConnected) {
+        if (_url == url && _generation == myGen) {
+          _isConnected = true;
           connectedTs = DateTime.now().millisecondsSinceEpoch;
           reconnectTimeoutCompleter?.complete();
           _onWebSocketConnected();
         }
       }).catchError((error) {
-        sbLog.e(StackTrace.current, 'WebSocket ready failed: $error');
+        sbLog.e(StackTrace.current);
         // Error will be handled by stream onError
       });
 
@@ -214,12 +234,12 @@ class WebSocketClient {
 
       _startPing();
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       // Clean up on connection failure
       _isConnected = false;
       _url = null;
       _cleanUp();
-      throw WebSocketFailedException(message: e.toString());
+      throw WebSocketFailedException(message: safeErrorMessage(e));
     });
   }
 
@@ -257,7 +277,7 @@ class WebSocketClient {
       }
     }
 
-    sbLog.d(StackTrace.current, reason.isNotEmpty ? 'reason: $reason' : '');
+    sbLog.d(StackTrace.current);
 
     _url = null;
     _isConnected = false;
@@ -318,7 +338,7 @@ class WebSocketClient {
       );
       return result;
     } catch (e) {
-      sbLog.e(StackTrace.current, 'e: $e');
+      sbLog.e(StackTrace.current);
       _cancelForceCloseTimer();
       synchronized(_closeLock, () {
         _isClosing = false;
@@ -333,15 +353,17 @@ class WebSocketClient {
   }
 
   void send(String data) {
-    if (!_isConnected) {
-      throw WebSocketFailedException();
+    if (!_isConnected || _webSocketChannel == null) {
+      throw WebSocketFailedException(sendStage: SendStage.beforeWrite);
     }
 
     runZonedGuarded(() {
       _webSocketChannel?.sink.add(data);
     }, (e, s) {
-      sbLog.e(StackTrace.current, 'e: $e');
-      throw WebSocketFailedException(message: e.toString());
+      sbLog.e(StackTrace.current);
+      throw WebSocketFailedException(
+          message: safeErrorMessage(e),
+          sendStage: SendStage.afterWrite);
     });
   }
 
@@ -380,7 +402,7 @@ class WebSocketClient {
   }
 
   Future<void> _onError(Object error) async {
-    sbLog.d(StackTrace.current, 'error: $error');
+    sbLog.d(StackTrace.current);
 
     // Clean up regardless of closing state for error scenarios
     _cleanUp();
@@ -418,8 +440,7 @@ class WebSocketClient {
         completerToComplete!.complete(true);
       } catch (e) {
         // Completer may already be completed, ignore
-        sbLog.d(
-            StackTrace.current, 'Completer already completed in _onDone: $e');
+        sbLog.d(StackTrace.current);
       }
       _cleanUp();
       _onWebSocketClosed();
@@ -463,7 +484,7 @@ class WebSocketClient {
     try {
       _streamSubscription?.cancel();
     } catch (e) {
-      sbLog.e(StackTrace.current, 'Error cancelling stream subscription: $e');
+      sbLog.e(StackTrace.current);
     }
 
     _streamSubscription = null;
@@ -497,7 +518,7 @@ class WebSocketClient {
         completerToComplete!.complete(false);
       } catch (e) {
         // Completer may already be completed, ignore
-        sbLog.d(StackTrace.current, 'Completer already completed: $e');
+        sbLog.d(StackTrace.current);
       }
       _cleanUp();
       _onWebSocketClosed();
@@ -529,6 +550,7 @@ class WebSocketClient {
     _pingTimer?.cancel();
     _pingTimer =
         Timer.periodic(Duration(seconds: _chatContext.pingInterval), (timer) {
+      if (_watchdogTimer?.isActive == true) return;
       var now = DateTime.now().millisecondsSinceEpoch;
       if (now - _lastActiveAt >= (_chatContext.pingInterval - 1) * 1000) {
         _lastActiveAt = now;

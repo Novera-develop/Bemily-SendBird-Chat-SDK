@@ -5,7 +5,6 @@ import 'package:sendbird_chat_sdk/src/internal/main/chat/chat.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/chat_manager/collection_manager/collection_manager.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/logger/sendbird_logger.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/application_settings.dart';
-import 'package:sendbird_chat_sdk/src/internal/main/utils/json_converter.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/main/application_settings_get_request.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,45 +15,67 @@ class MessageRetentionManager {
 
   factory MessageRetentionManager() => _instance;
 
-  final String _configTsKey = 'com.sendbird.chat.config_ts';
-  int? applicationSettingsLimit;
-  int latestPaginationCount = 0;
+  final String _configTsKeyPrefix = 'com.sendbird.chat.config_ts';
+
+  /// Application settings limit per appId to support multi-instance
+  final Map<String, int?> _applicationSettingsLimitMap = {};
+
+  /// Latest pagination count per appId to support multi-instance
+  final Map<String, int> _latestPaginationCountMap = {};
+
+  /// Get config_ts key for specific appId to support multi-instance
+  String _getConfigTsKey(String appId) {
+    return '${_configTsKeyPrefix}_$appId';
+  }
+
+  /// Set application settings limit for specific appId
+  void setApplicationSettingsLimit(String appId, int? limit) {
+    _applicationSettingsLimitMap[appId] = limit;
+  }
+
+  /// Get application settings limit for specific appId
+  int? getApplicationSettingsLimit(String appId) {
+    return _applicationSettingsLimitMap[appId];
+  }
+
+  /// Get latest pagination count for specific appId
+  int getLatestPaginationCount(String appId) {
+    return _latestPaginationCountMap[appId] ?? 0;
+  }
 
   void checkApplicationSettings(Chat chat) async {
-    sbLog.i(StackTrace.current, 'Started');
+    sbLog.i(StackTrace.current, () => 'Started');
+
+    final appId = chat.chatContext.appId;
 
     try {
-      int? lastConfigTs = await getConfigTs();
+      int? lastConfigTs = await getConfigTs(appId);
       String? token;
       ApplicationSettings settings;
 
-      latestPaginationCount = 0;
+      _latestPaginationCountMap[appId] = 0;
 
       do {
         if (lastConfigTs != null && token == null) {
           sbLog.d(StackTrace.current,
-              '[lastConfigTs] ${DateTime.fromMillisecondsSinceEpoch(lastConfigTs).toString()}');
+              () => '[lastConfigTs] ${DateTime.fromMillisecondsSinceEpoch(lastConfigTs).toString()}');
         }
 
         settings = await _getApplicationSettings(
           chat,
           ts: token == null ? lastConfigTs : null,
           token: token,
-          limit: applicationSettingsLimit,
+          limit: _applicationSettingsLimitMap[appId],
         );
 
-        sbLog.d(
-            StackTrace.current,
-            '\n[paginationCount] ${++latestPaginationCount}'
-            '\n[settings] ${jsonEncoder.convert(settings.configs)}'
-            '\n[hasMore] ${settings.hasMore}'
-            '\n[token]: ${settings.next}'
-            '\n[ts]: ${settings.ts}');
+        _latestPaginationCountMap[appId] =
+            (_latestPaginationCountMap[appId] ?? 0) + 1;
+        sbLog.d(StackTrace.current);
 
         final messagePurgeOffset = settings.configs['message_purge_offset'];
         if (messagePurgeOffset != null) {
           final groupChannels = await chat.dbManager
-              .getGroupChannels(query: GroupChannelListQuery());
+              .getGroupChannels(query: GroupChannelListQuery(chat: chat));
 
           for (final groupChannel in groupChannels) {
             int? ts;
@@ -81,13 +102,13 @@ class MessageRetentionManager {
       } while (settings.hasMore);
 
       if (settings.ts != null) {
-        setConfigTs(settings.ts!);
+        setConfigTs(chat.chatContext.appId, settings.ts!);
       }
     } catch (e) {
-      sbLog.e(StackTrace.current, e.toString());
+      sbLog.e(StackTrace.current);
     }
 
-    sbLog.i(StackTrace.current, 'Ended');
+    sbLog.i(StackTrace.current, () => 'Ended');
   }
 
   Future<void> syncGroupChannelMessages(
@@ -116,7 +137,7 @@ class MessageRetentionManager {
         channelType: ChannelType.group,
         channelUrl: channel.channelUrl,
         sendingStatus: SendingStatus.succeeded,
-        timestamp: SendbirdChat.maxInt,
+        timestamp: chat.maxInt,
         params: MessageListParams(),
         isPrevious: true,
       );
@@ -142,7 +163,7 @@ class MessageRetentionManager {
     String? token,
     int? limit,
   }) async {
-    sbLog.i(StackTrace.current, 'token: $token');
+    sbLog.i(StackTrace.current);
 
     final settings = await chat.apiClient
         .send<ApplicationSettings>(ApplicationSettingsGetRequest(
@@ -154,18 +175,18 @@ class MessageRetentionManager {
     return settings;
   }
 
-  Future<bool> setConfigTs(int configTs) async {
+  Future<bool> setConfigTs(String appId, int configTs) async {
     final prefs = await SharedPreferences.getInstance();
-    return await prefs.setInt(_configTsKey, configTs);
+    return await prefs.setInt(_getConfigTsKey(appId), configTs);
   }
 
-  Future<int?> getConfigTs() async {
+  Future<int?> getConfigTs(String appId) async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_configTsKey);
+    return prefs.getInt(_getConfigTsKey(appId));
   }
 
-  Future<void> clearConfigTs() async {
+  Future<void> clearConfigTs(String appId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_configTsKey);
+    await prefs.remove(_getConfigTsKey(appId));
   }
 }

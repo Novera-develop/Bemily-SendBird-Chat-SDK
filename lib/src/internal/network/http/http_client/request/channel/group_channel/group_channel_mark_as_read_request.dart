@@ -36,7 +36,8 @@ class GroupChannelMarkAsReadRequest extends ApiRequest {
   Future<void> response(Map<String, dynamic> res) async {
     if (res['channel_url'] != null && res['channel_url'] is String) {
       final channel =
-          await GroupChannel.getChannel(res['channel_url'] as String);
+          await GroupChannel.getChannel(res['channel_url'] as String,
+              chat: chat);
 
       bool isMyLastReadChanged = false;
       if (res['ts'] != null && res['ts'] is int) {

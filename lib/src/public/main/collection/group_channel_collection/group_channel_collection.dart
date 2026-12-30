@@ -76,7 +76,7 @@ class GroupChannelCollection {
     if (_chat.dbManager.isEnabled()) {
       final info = await _chat.dbManager.getChannelInfo();
       if (info == null || info.isChannelBackSyncCompleted == false) {
-        final backSyncQuery = GroupChannelListQuery()
+        final backSyncQuery = GroupChannelListQuery(chat: _chat)
           ..limit = 100
           ..order = GroupChannelListQueryOrder.chronological
           ..includeChatNotification = false; // Unsupported filter

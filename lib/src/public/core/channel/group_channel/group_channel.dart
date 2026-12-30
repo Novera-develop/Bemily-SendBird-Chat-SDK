@@ -98,6 +98,9 @@ part 'package:sendbird_chat_sdk/src/internal/main/extensions/group_channel_exten
 /// Represents a group channel.
 @JsonSerializable()
 class GroupChannel extends BaseChannel {
+  static const _fallbackRefreshBackoff = Duration(seconds: 5);
+  Stopwatch? _fallbackRefreshClock;
+
   /// The last message of the channel.
   @JsonKey(fromJson: toNullableBaseMessage)
   BaseMessage? lastMessage;
@@ -281,28 +284,43 @@ class GroupChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     GroupChannel? channel =
         chat.channelCache.find<GroupChannel>(channelKey: channelUrl);
-    if (channel != null && !channel.dirty) {
+    final fallbackElapsed = channel?._fallbackRefreshClock?.elapsed;
+    if (channel != null &&
+        (!channel.dirty ||
+            (fallbackElapsed != null &&
+                fallbackElapsed < _fallbackRefreshBackoff))) {
       channel.fromCache = true;
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await GroupChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getGroupChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
-            channel.fromCache = true;
-            return channel;
+            final cached =
+                chat.channelCache.find<GroupChannel>(channelKey: channelUrl);
+            final fallback = cached ?? channel;
+            fallback.fromCache = true;
+            if (cached == null || cached.dirty) {
+              fallback.dirty = true;
+              fallback._fallbackRefreshClock = Stopwatch()..start();
+              fallback.saveToCache(chat);
+            }
+            return fallback;
           }
         }
       }
@@ -316,7 +334,7 @@ class GroupChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    chat ??= SendbirdChat().chat;
+    chat ??= SendbirdChat.instance.chat;
 
     final channel =
         chat.channelCache.find<GroupChannel>(channelKey: channelUrl);
@@ -328,7 +346,9 @@ class GroupChannel extends BaseChannel {
     //+ [DBManager]
     if (chat.dbManager.isEnabled()) {
       if (chat.currentUser != null) {
+        final account = chat.chatContext.accountIdentity;
         final channel = await chat.dbManager.getGroupChannel(channelUrl);
+        if (!identical(account, chat.chatContext.accountIdentity)) return null;
         if (channel != null) {
           channel.fromCache = true;
           channel.saveToCache(chat);
@@ -356,8 +376,8 @@ class GroupChannel extends BaseChannel {
     Chat? chat,
     bool dedup = false,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final channel = await chat.apiClient.send<GroupChannel>(
       GroupChannelRefreshRequest(
@@ -388,8 +408,8 @@ class GroupChannel extends BaseChannel {
     ProgressHandler? progressHandler,
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'params.userIds: ${params.userIds}');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final currentUserId = chat.chatContext.currentUserId ?? '';
     if (params.userIds?.isEmpty ?? true) {
@@ -410,7 +430,7 @@ class GroupChannel extends BaseChannel {
     GroupChannelUpdateParams params, {
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, 'params.name: ${params.name}');
+    sbLog.i(StackTrace.current);
 
     return await chat.apiClient.send<GroupChannel>(GroupChannelUpdateRequest(
       chat,
@@ -434,7 +454,7 @@ class GroupChannel extends BaseChannel {
     Chat? chat,
   }) async {
     sbLog.i(StackTrace.current);
-    chat ??= SendbirdChat().chat;
+    chat ??= SendbirdChat.instance.chat;
 
     final ts = await chat.apiClient.send<int?>(
       GroupChannelMessageDeletionTimestampGetRequest(
@@ -482,7 +502,7 @@ class GroupChannel extends BaseChannel {
       if (channel.messageOffsetTimestamp == null ||
           channel.messageOffsetTimestamp! < messageOffsetTimestamp!) {
         sbLog.d(StackTrace.current,
-            'Can not update regarding messageOffsetTimestamp in channel.');
+            () => 'Can not update regarding messageOffsetTimestamp in channel.');
         return false;
       }
     }
@@ -491,7 +511,7 @@ class GroupChannel extends BaseChannel {
 
   factory GroupChannel.fromJson(Map<String, dynamic> json) {
     final channel = _$GroupChannelFromJson(json)
-      ..set(SendbirdChat().chat); // Set the singleton chat
+      ..set(SendbirdChat.instance.chat); // Set the singleton chat
 
     if (channel.messageDeletionTimestamp != null) {
       MessageRetentionManager().syncGroupChannelMessages(
@@ -589,6 +609,7 @@ class GroupChannel extends BaseChannel {
   void copyWith(dynamic other) {
     super.copyWith(other);
     if (other is GroupChannel) {
+      _fallbackRefreshClock = other._fallbackRefreshClock;
       lastMessage = other.lastMessage;
       isSuper = other.isSuper;
       isBroadcast = other.isBroadcast;

@@ -8,7 +8,7 @@ extension GroupChannelScheduledMessage on GroupChannel {
   Future<UserMessage> createScheduledUserMessage(
     ScheduledUserMessageCreateParams params,
   ) async {
-    sbLog.i(StackTrace.current, 'message: ${params.message}');
+    sbLog.i(StackTrace.current);
 
     return await chat.apiClient.send(
       GroupChannelScheduledUserMessageSendRequest(
@@ -39,7 +39,7 @@ extension GroupChannelScheduledMessage on GroupChannel {
   Future<FileMessage> createScheduledFileMessage(
     ScheduledFileMessageCreateParams params,
   ) async {
-    sbLog.i(StackTrace.current, 'fileMessageParams.name: ${params.fileName}');
+    sbLog.i(StackTrace.current);
 
     UploadResponse? upload;
 

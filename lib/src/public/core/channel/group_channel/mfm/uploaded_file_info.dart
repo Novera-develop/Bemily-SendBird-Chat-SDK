@@ -61,7 +61,7 @@ class UploadedFileInfo {
 
   factory UploadedFileInfo.fromJson(Map<String, dynamic> json) {
     final uploadedFileInfo = _$UploadedFileInfoFromJson(json)
-      ..chat = SendbirdChat().chat;
+      ..chat = SendbirdChat.instance.chat;
 
     //+ for MultipleFilesMessage
     if (uploadedFileInfo.name == null && json['file_name'] != null) {

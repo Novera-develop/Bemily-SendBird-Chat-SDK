@@ -8,6 +8,7 @@ import 'package:sendbird_chat_sdk/src/internal/main/model/reconnect_task.dart';
 import 'package:sendbird_chat_sdk/src/internal/main/model/unread_message_count_info.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/user.dart';
 import 'package:sendbird_chat_sdk/src/public/main/chat/sendbird_chat_options.dart';
+import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
 import 'package:sendbird_chat_sdk/src/public/main/model/info/app_info.dart';
 
 enum Service {
@@ -76,8 +77,10 @@ class ChatContext {
   Map<String, String> apiHeaders = {};
 
   // WebSocketClient
-  int pingInterval = 15;
-  int watchdogInterval = 5;
+  static const _defaultPing = 15;
+  static const _defaultWatchdog = 5;
+  int pingInterval = _defaultPing;
+  int watchdogInterval = _defaultWatchdog;
 
   void init({
     required Chat chat,
@@ -121,12 +124,43 @@ class ChatContext {
     return (services.contains(Service.feed));
   }
 
-  void cleanUp() {
-    accessToken = null;
-    pendingPushToken = null;
+  Object _accountIdentity = Object();
+  Object get accountIdentity => _accountIdentity;
 
-    currentUser = null;
+  bool _loggingOut = false;
+  bool get isLoggingOut => _loggingOut;
+
+  void beginLogout() {
+    _loggingOut = true;
+    cleanUp();
+  }
+
+  void finishLogout() {
     currentUserId = null;
+    _loggingOut = false;
+  }
+
+  void checkAccount(Object identity) {
+    if (_loggingOut || !identical(identity, _accountIdentity)) {
+      throw ConnectionCanceledException();
+    }
+  }
+
+  void selectUser(String userId) {
+    if (!_loggingOut && currentUserId == userId) return;
+    _loggingOut = false;
+    if (currentUserId != null || currentUser != null || sessionKey != null) {
+      _clearAccount();
+    } else {
+      _accountIdentity = Object();
+    }
+    currentUserId = userId;
+  }
+
+  void _clearAccount() {
+    _accountIdentity = Object();
+    currentUser = null;
+    if (!_loggingOut) currentUserId = null;
     nickname = null;
     services.clear();
     sessionKey = null;
@@ -138,17 +172,24 @@ class ChatContext {
     requestDedupIntervalMs = 0;
     reconnectConfig = _getDefaultReconnectConfiguration(); // Check
 
-    loginCompleter = null;
+    pingInterval = _defaultPing;
+    watchdogInterval = _defaultWatchdog;
     reconnectTask = ReconnectTask(_getDefaultReconnectConfiguration()); // Check
     connectingUrl = null;
 
     enteredOpenChannelUrls.clear();
 
+    unreadMessageCountInfo =
+        UnreadMessageCountInfo(all: 0, customTypes: {}, ts: 0);
+  }
+
+  void cleanUp() {
+    _clearAccount();
+    accessToken = null;
+    pendingPushToken = null;
+    loginCompleter = null;
     apiHost = null;
     wsHost = null;
     apiHeaders.clear();
-
-    unreadMessageCountInfo =
-        UnreadMessageCountInfo(all: 0, customTypes: {}, ts: 0);
   }
 }

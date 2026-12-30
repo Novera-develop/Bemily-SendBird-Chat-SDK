@@ -31,6 +31,7 @@ import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_message_delete_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_message_translate_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_messages_get_request.dart';
+import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/message/channel_user_message_send_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/operator/channel_operator_add_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/operator/channel_operator_remove_request.dart';
 import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/request/channel/reaction/channel_reaction_add_request.dart';
@@ -51,7 +52,6 @@ import 'package:sendbird_chat_sdk/src/public/core/message/file_message.dart';
 import 'package:sendbird_chat_sdk/src/public/core/message/root_message.dart';
 import 'package:sendbird_chat_sdk/src/public/core/message/user_message.dart';
 import 'package:sendbird_chat_sdk/src/public/core/user/sender.dart';
-import 'package:sendbird_chat_sdk/src/public/main/chat/sendbird_chat.dart';
 import 'package:sendbird_chat_sdk/src/public/main/collection/collection_event_source.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/enums.dart';
 import 'package:sendbird_chat_sdk/src/public/main/define/exceptions.dart';
@@ -224,13 +224,44 @@ class BaseChannel implements Cacheable {
     String channelUrl, {
     Chat? chat,
   }) async {
+    // Deduplicate concurrent fetches for the same channel when chat is provided
+    if (chat != null) {
+      final key = '${channelType.name}:$channelUrl';
+      final pending = chat.pendingChannelFetches[key];
+      if (pending != null) {
+        return (await pending) as BaseChannel;
+      }
+
+      Future<BaseChannel> future;
+      switch (channelType) {
+        case ChannelType.group:
+          future = GroupChannel.getChannel(channelUrl, chat: chat);
+          break;
+        case ChannelType.open:
+          future = OpenChannel.getChannel(channelUrl, chat: chat);
+          break;
+        case ChannelType.feed:
+          future = FeedChannel.getChannel(channelUrl, chat: chat);
+          break;
+      }
+
+      chat.pendingChannelFetches[key] = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(chat.pendingChannelFetches[key], future)) {
+          chat.pendingChannelFetches.remove(key);
+        }
+      }
+    }
+
     switch (channelType) {
       case ChannelType.group:
-        return GroupChannel.getChannel(channelUrl, chat: chat);
+        return GroupChannel.getChannel(channelUrl);
       case ChannelType.open:
-        return OpenChannel.getChannel(channelUrl, chat: chat);
+        return OpenChannel.getChannel(channelUrl);
       case ChannelType.feed:
-        return FeedChannel.getChannel(channelUrl, chat: chat);
+        return FeedChannel.getChannel(channelUrl);
     }
   }
 

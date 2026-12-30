@@ -115,8 +115,8 @@ class FeedChannel extends BaseChannel {
   }
 
   factory FeedChannel.fromJson(Map<String, dynamic> json) {
-    return _fromJson(SendbirdChat().chat, json)
-      ..set(SendbirdChat().chat); // Set the singleton chat
+    return _fromJson(SendbirdChat.instance.chat, json)
+      ..set(SendbirdChat.instance.chat); // Set the singleton chat
   }
 
   @override
@@ -166,8 +166,8 @@ class FeedChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final channel = chat.channelCache.find<FeedChannel>(channelKey: channelUrl);
     if (channel != null && !channel.dirty) {
@@ -176,15 +176,18 @@ class FeedChannel extends BaseChannel {
       return channel;
     }
 
+    final account = chat.chatContext.accountIdentity;
     try {
       final channel =
           await FeedChannel._refresh(channelUrl, chat: chat, dedup: true);
       return channel;
     } catch (e) {
+      chat.chatContext.checkAccount(account);
       //+ [DBManager]
       if (chat.dbManager.isEnabled()) {
         if (chat.currentUser != null) {
           final channel = await chat.dbManager.getFeedChannel(channelUrl);
+          chat.chatContext.checkAccount(account);
           if (channel != null) {
             channel.fromCache = true;
             channel.groupChannel.fromCache = true;
@@ -213,8 +216,8 @@ class FeedChannel extends BaseChannel {
     Chat? chat,
     bool dedup = false,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final channel = await chat.apiClient.send<FeedChannel>(
       FeedChannelRefreshRequest(
@@ -326,6 +329,7 @@ class FeedChannel extends BaseChannel {
         if (!await SendbirdStatistics.appendStat(
           type: SendbirdStatistics.notiStatsType,
           data: data,
+          chat: chat,
         )) {
           result = false;
         }
@@ -361,6 +365,7 @@ class FeedChannel extends BaseChannel {
         if (!await SendbirdStatistics.appendStat(
           type: SendbirdStatistics.notiStatsType,
           data: data,
+          chat: chat,
         )) {
           result = false;
         }
@@ -396,6 +401,7 @@ class FeedChannel extends BaseChannel {
         if (!await SendbirdStatistics.appendStat(
           type: SendbirdStatistics.notiStatsType,
           data: data,
+          chat: chat,
         )) {
           result = false;
         }

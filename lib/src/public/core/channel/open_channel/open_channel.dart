@@ -60,8 +60,8 @@ class OpenChannel extends BaseChannel {
     String channelUrl, {
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final channel = chat.channelCache.find<OpenChannel>(channelKey: channelUrl);
     if (channel != null && !channel.dirty) {
@@ -87,8 +87,8 @@ class OpenChannel extends BaseChannel {
     Chat? chat,
     bool dedup = false,
   }) async {
-    sbLog.i(StackTrace.current, 'channelUrl: $channelUrl');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     final channel = await chat.apiClient.send<OpenChannel>(
       OpenChannelRefreshRequest(
@@ -107,9 +107,8 @@ class OpenChannel extends BaseChannel {
     ProgressHandler? progressHandler,
     Chat? chat,
   }) async {
-    sbLog.i(StackTrace.current,
-        'params.operatorUserIds: ${params.operatorUserIds}');
-    chat ??= SendbirdChat().chat;
+    sbLog.i(StackTrace.current);
+    chat ??= SendbirdChat.instance.chat;
 
     return await chat.apiClient.send<OpenChannel>(OpenChannelCreateRequest(
         chat, params,
@@ -122,7 +121,7 @@ class OpenChannel extends BaseChannel {
     OpenChannelUpdateParams params, {
     ProgressHandler? progressHandler,
   }) async {
-    sbLog.i(StackTrace.current, 'params.name: ${params.name}');
+    sbLog.i(StackTrace.current);
 
     return await chat.apiClient.send<OpenChannel>(OpenChannelUpdateRequest(
         chat, channelUrl, params,
@@ -140,13 +139,13 @@ class OpenChannel extends BaseChannel {
 
   /// Checks if the given [userId] is an operator id of this channel.
   bool isOperator(String userId) {
-    sbLog.i(StackTrace.current, 'userId: $userId');
+    sbLog.i(StackTrace.current);
     return operators.where((e) => e.userId == userId).isNotEmpty;
   }
 
   factory OpenChannel.fromJson(Map<String, dynamic> json) {
     return _$OpenChannelFromJson(json)
-      ..set(SendbirdChat().chat); // Set the singleton chat
+      ..set(SendbirdChat.instance.chat); // Set the singleton chat
   }
 
   factory OpenChannel.fromJsonWithChat(Chat chat, Map<String, dynamic> json) {

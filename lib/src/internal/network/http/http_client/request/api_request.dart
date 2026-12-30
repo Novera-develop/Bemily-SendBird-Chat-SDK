@@ -7,6 +7,7 @@ import 'package:sendbird_chat_sdk/src/internal/network/http/http_client/http_cli
 import 'package:sendbird_chat_sdk/src/public/core/channel/base_channel/base_channel.dart';
 
 abstract class ApiRequest {
+  static const sessionKeyHeader = 'Session-Key';
   final String version = 'v3';
 
   // requires
@@ -20,6 +21,7 @@ abstract class ApiRequest {
   ProgressHandler? progressHandler;
   bool isMultipart = false;
   bool isAuthenticateFeed = false;
+  bool get refreshesSessionKey => false;
 
   /// When true, this request opts into in-flight deduplication (see
   /// [apiDedupKey] / RequestDeduplicator). Only set for idempotent GETs that

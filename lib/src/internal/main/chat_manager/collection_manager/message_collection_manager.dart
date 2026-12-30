@@ -7,16 +7,14 @@ extension MessageCollectionManager on CollectionManager {
 // Add and remove message collection
 //------------------------------//
   void addMessageCollection(BaseMessageCollection collection) {
-    sbLog.d(
-        StackTrace.current, 'channelUrl: ${collection.baseChannel.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     baseMessageCollections.add(collection);
     _setInitialMessageChangeLogsAndMessagesGapTs();
   }
 
   void removeMessageCollection(BaseMessageCollection collection) {
-    sbLog.d(
-        StackTrace.current, 'channelUrl: ${collection.baseChannel.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     baseMessageCollections.remove(collection);
   }
@@ -113,8 +111,7 @@ extension MessageCollectionManager on CollectionManager {
 //------------------------------//
   Future<void> _requestMessageChangeLogs(
       BaseMessageCollection messageCollection) async {
-    sbLog.d(StackTrace.current,
-        'channelUrl: ${messageCollection.baseChannel.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     final channel = messageCollection.baseChannel;
     final params = MessageChangeLogParams();
@@ -194,8 +191,7 @@ extension MessageCollectionManager on CollectionManager {
 //------------------------------//
   Future<void> _requestPollChangeLogs(
       BaseMessageCollection messageCollection) async {
-    sbLog.d(StackTrace.current,
-        'channelUrl: ${messageCollection.baseChannel.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     if (_chat.chatContext.appInfo == null ||
         _chat.chatContext.appInfo!.premiumFeatureList.contains('poll') ==
@@ -294,8 +290,7 @@ extension MessageCollectionManager on CollectionManager {
   Future<void> _requestMessagesGap(
     BaseMessageCollection messageCollection,
   ) async {
-    sbLog.d(StackTrace.current,
-        'channelUrl: ${messageCollection.baseChannel.channelUrl}');
+    sbLog.d(StackTrace.current);
 
     final List<String> deletedPrevMessageIds = [];
     final List<String> deletedNextMessageIds = [];
@@ -348,7 +343,7 @@ extension MessageCollectionManager on CollectionManager {
         prevEndTs: prevEndTs,
         prevCacheCount: prevCacheCount,
         nextStartTs: nextStartTs,
-        nextEndTs: messageCollection.hasNext ? nextEndTs : SendbirdChat.maxInt,
+        nextEndTs: messageCollection.hasNext ? nextEndTs : _chat.maxInt,
         nextCacheCount: nextCacheCount,
         checkingContinuousMessages: _chat.dbManager.isEnabled(), // [DBManager]
       ),
@@ -552,21 +547,21 @@ extension MessageCollectionManager on CollectionManager {
     List<String>? deletedChannelUrls,
     dynamic eventDetail,
   }) async {
-    sbLog.d(StackTrace.current, eventSource.toString());
+    sbLog.d(StackTrace.current);
 
     //+ [DBManager]
     if (_chat.dbManager.isEnabled()) {
-      if (updatedChannels != null) {
-        for (final channel in updatedChannels) {
-          if (channel is GroupChannel) {
-            await _chat.dbManager.upsertGroupChannels([channel]);
-          } else if (channel is FeedChannel) {
-            await _chat.dbManager.upsertFeedChannels([channel]);
+      if (!_isTransientChannelEvent(eventSource)) {
+        if (updatedChannels != null) {
+          for (final channel in updatedChannels) {
+            if (channel is FeedChannel) {
+              await _chat.dbManager.upsertFeedChannels([channel]);
+            }
           }
         }
-      }
-      if (deletedChannelUrls != null) {
-        await _chat.dbManager.deleteGroupChannels(deletedChannelUrls);
+        if (deletedChannelUrls != null) {
+          await _chat.dbManager.deleteGroupChannels(deletedChannelUrls);
+        }
       }
     }
     //- [DBManager]
@@ -650,8 +645,7 @@ extension MessageCollectionManager on CollectionManager {
     bool doNotSendDeleteEvent = false,
     bool isMessageOffsetUpdated = false,
   }) async {
-    sbLog.d(StackTrace.current,
-        'channelUrl: ${messageCollection.baseChannel.channelUrl}, ${eventSource.toString()}');
+    sbLog.d(StackTrace.current);
 
     List<RootMessage> addedMessagesForEvent = [];
     final List<RootMessage> updatedMessagesForEvent = [];

@@ -122,12 +122,12 @@ class GroupChannelListQuery extends BaseQuery {
 
   GroupChannelListQuery({
     Chat? chat,
-  }) : super(chat: chat ?? SendbirdChat().chat);
+  }) : super(chat: chat ?? SendbirdChat.instance.chat);
 
   /// [User] IDs exact filter.[GroupChannel] list containing only and exactly the passed [User] IDs will be returned.
   /// This does not cooperate with other filters.
   void setUserIdsExactFilter(List<String> userIds) {
-    sbLog.i(StackTrace.current, 'userIds: $userIds');
+    sbLog.i(StackTrace.current);
 
     nicknameContainsFilter = null;
     userIdsIncludeFilter = [];
@@ -138,7 +138,7 @@ class GroupChannelListQuery extends BaseQuery {
   /// This does not cooperate with other filters.
   void setUserIdsIncludeFilter(
       List<String> userIds, GroupChannelListQueryType type) {
-    sbLog.i(StackTrace.current, 'userIds: $userIds, type: $type');
+    sbLog.i(StackTrace.current);
 
     nicknameContainsFilter = null;
     userIdsExactFilter = [];
@@ -150,7 +150,7 @@ class GroupChannelListQuery extends BaseQuery {
   /// If you pass nickname such as "abc", then the returned channel list will be containing member like "*abc*".
   /// This does not cooperate with other filters.
   void setNicknameContainsFilter(String nickname) {
-    sbLog.i(StackTrace.current, 'nickname: $nickname');
+    sbLog.i(StackTrace.current);
 
     userIdsIncludeFilter = [];
     userIdsExactFilter = [];
@@ -167,7 +167,7 @@ class GroupChannelListQuery extends BaseQuery {
     List<GroupChannelListQuerySearchField> searchFields,
     String searchQuery,
   ) {
-    sbLog.i(StackTrace.current, 'searchQuery: $searchQuery');
+    sbLog.i(StackTrace.current);
 
     this.searchFields = searchFields;
     this.searchQuery = searchQuery;
@@ -176,7 +176,7 @@ class GroupChannelListQuery extends BaseQuery {
   /// List of channel URL filter. It will return `null` if channel URL filter hasn't been set before.
   /// [GroupChannel] list containing only and exactly the passed [GroupChannel] URLs will be returned.
   void setChannelUrlsFilter(List<String> channelUrls) {
-    sbLog.i(StackTrace.current, 'channelUrls: $channelUrls');
+    sbLog.i(StackTrace.current);
 
     userIdsExactFilter = [];
     userIdsIncludeFilter = [];
@@ -188,7 +188,7 @@ class GroupChannelListQuery extends BaseQuery {
 
   /// Works exclusively with [setMetaDataValueStartsWith].
   void setMetaData(String key, List<String> values) {
-    sbLog.i(StackTrace.current, 'key: $key, values: $values');
+    sbLog.i(StackTrace.current);
 
     metaDataKey = key;
     metaDataValues = values;
@@ -197,7 +197,7 @@ class GroupChannelListQuery extends BaseQuery {
 
   /// Works exclusively with [setMetaData].
   void setMetaDataValueStartsWith(String key, String startWith) {
-    sbLog.i(StackTrace.current, 'key: $key, startWith: $startWith');
+    sbLog.i(StackTrace.current);
 
     metaDataKey = key;
     metaDataValues = null;

@@ -77,11 +77,11 @@ class PublicGroupChannelListQuery extends BaseQuery {
 
   PublicGroupChannelListQuery({
     Chat? chat,
-  }) : super(chat: chat ?? SendbirdChat().chat);
+  }) : super(chat: chat ?? SendbirdChat.instance.chat);
 
   /// setMetaDataFilterWithValues
   void setMetaDataFilterWithValues(String key, List<String> values) {
-    sbLog.i(StackTrace.current, 'key: $key, values: $values');
+    sbLog.i(StackTrace.current);
 
     metaDataKey = key;
     metaDataValues = values;
@@ -90,7 +90,7 @@ class PublicGroupChannelListQuery extends BaseQuery {
 
   /// setMetaDataFilterWithValues
   void setMetaDataFilterWithStartWith(String key, String startWith) {
-    sbLog.i(StackTrace.current, 'key: $key, startWith: $startWith');
+    sbLog.i(StackTrace.current);
 
     metaDataKey = key;
     metaDataValues = null;

@@ -20,8 +20,10 @@ class ConnectedState extends BaseConnectionState {
     String? apiHost,
     String? wsHost,
   }) async {
-    sbLog.i(StackTrace.current, 'userId: $userId');
-    if (chat.chatContext.currentUserId == userId &&
+    sbLog.i(StackTrace.current);
+    if (chat.connectionManager.matchesSessionCredentials(userId,
+            accessToken: accessToken, apiHost: apiHost, wsHost: wsHost) &&
+        chat.connectionManager.hasAuthenticatedTransport &&
         chat.chatContext.currentUser != null &&
         chat.chatContext.services.contains(Service.chat)) {
       return chat.chatContext.currentUser!;
@@ -47,7 +49,7 @@ class ConnectedState extends BaseConnectionState {
   Future<bool> reconnect({bool reset = false, bool byUser = false}) async {
     sbLog.i(StackTrace.current);
     return await chat.connectionManager
-        .doReconnect(reset: reset, byUser: byUser);
+        .doReconnect(reset: reset, foregroundOnly: !byUser);
   }
 
   @override

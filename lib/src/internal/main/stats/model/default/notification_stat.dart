@@ -89,7 +89,7 @@ class NotificationStat extends DefaultStat {
         messageTs: messageTs,
       );
     } catch (e) {
-      sbLog.d(StackTrace.current, 'e: ${e.toString()}');
+      sbLog.d(StackTrace.current);
     }
     return null;
   }

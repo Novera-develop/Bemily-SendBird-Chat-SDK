@@ -78,7 +78,7 @@ class LocalCacheStat extends DailyRecordStat {
         collectionInterfaceStat: collectionInterfaceStat,
       );
     } catch (e) {
-      sbLog.d(StackTrace.current, 'e: ${e.toString()}');
+      sbLog.d(StackTrace.current);
     }
     return null;
   }
